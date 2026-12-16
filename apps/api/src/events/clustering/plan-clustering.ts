@@ -32,29 +32,42 @@ export interface ClusteringOptions {
 
 export const DEFAULT_CLUSTERING_OPTIONS: ClusteringOptions = { threshold: 0.2, maxGapHours: 36 };
 
+/** Nouvel événement à créer : ses articles (le premier est le plus ancien) et son article représentatif. */
+export interface NewEventPlan {
+  readonly memberIds: readonly ArticleId[];
+  readonly representativeId: ArticleId;
+}
+
 /** Décision de regroupement, appliquée ensuite en base par l'appelant. */
 export interface ClusteringPlan {
   /** Articles rattachés à un événement existant */
   readonly joins: readonly { readonly articleId: ArticleId; readonly eventId: EventId }[];
-  /** Nouveaux événements à créer : chaque groupe liste ses articles (le premier est le plus ancien) */
-  readonly newEvents: readonly (readonly ArticleId[])[];
+  /** Nouveaux événements à créer */
+  readonly newEvents: readonly NewEventPlan[];
+  /** Nouvel article représentatif des événements existants qui ont reçu des articles */
+  readonly representatives: readonly { readonly eventId: EventId; readonly articleId: ArticleId }[];
 }
 
 /** Cible d'un groupe : un événement existant ou un nouvel événement (union discriminée). */
 type GroupTarget =
   | { readonly kind: 'existing'; readonly eventId: EventId }
-  | { readonly kind: 'new'; readonly members: ArticleId[] };
+  | { readonly kind: 'new' };
 
 interface Group {
   readonly target: GroupTarget;
   readonly centroid: Map<string, number>;
+  /** Tous les articles du groupe, anciens et nouveaux */
+  readonly members: ClusterArticle[];
   latestPublishedAt: Date;
+  /** Le groupe a reçu au moins un article lors de ce passage */
+  touched: boolean;
 }
 
 /**
  * Rattache chaque nouvel article au groupe le plus proche (similarité cosinus
  * TF-IDF avec le centre du groupe), ou crée un groupe s'il n'y en a aucun
- * d'assez proche. Fonction pure : aucune base, aucun réseau, donc testable.
+ * d'assez proche. Désigne aussi, pour chaque groupe modifié, l'article le plus
+ * représentatif. Fonction pure : aucune base, aucun réseau, donc testable.
  */
 export function planClustering(
   existing: readonly ExistingEvent[],
@@ -64,8 +77,10 @@ export function planClustering(
   const allArticles = [...existing.flatMap((event) => event.articles), ...pending];
   const frequencies = new Map(allArticles.map((a) => [a.id, termFrequencies(a)]));
   const idf = inverseDocumentFrequencies([...frequencies.values()]);
-  const vectorOf = (article: ClusterArticle): SparseVector =>
-    tfidfVector(frequencies.get(article.id) ?? new Map(), idf);
+  const vectors = new Map(
+    allArticles.map((a) => [a.id, tfidfVector(frequencies.get(a.id) ?? new Map(), idf)]),
+  );
+  const vectorOf = (article: ClusterArticle): SparseVector => vectors.get(article.id) ?? new Map();
 
   const groups: Group[] = existing.map((event) => {
     const centroid = new Map<string, number>();
@@ -73,7 +88,9 @@ export function planClustering(
     return {
       target: { kind: 'existing', eventId: event.id },
       centroid,
+      members: [...event.articles],
       latestPublishedAt: latest(event.articles),
+      touched: false,
     };
   });
 
@@ -93,27 +110,62 @@ export function planClustering(
     if (best !== null && best.score >= options.threshold) {
       const { group } = best;
       addInto(group.centroid, vector);
+      group.members.push(article);
+      group.touched = true;
       if (article.publishedAt > group.latestPublishedAt) group.latestPublishedAt = article.publishedAt;
       if (group.target.kind === 'existing') {
         joins.push({ articleId: article.id, eventId: group.target.eventId });
-      } else {
-        group.target.members.push(article.id);
       }
     } else {
       const centroid = new Map<string, number>();
       addInto(centroid, vector);
       groups.push({
-        target: { kind: 'new', members: [article.id] },
+        target: { kind: 'new' },
         centroid,
+        members: [article],
         latestPublishedAt: article.publishedAt,
+        touched: true,
       });
     }
   }
 
-  const newEvents = groups.flatMap((group) =>
-    group.target.kind === 'new' ? [group.target.members] : [],
-  );
-  return { joins, newEvents };
+  const newEvents: NewEventPlan[] = [];
+  const representatives: { eventId: EventId; articleId: ArticleId }[] = [];
+  for (const group of groups) {
+    if (!group.touched) continue;
+    const representativeId = mostRepresentative(group, vectorOf);
+    if (representativeId === undefined) continue;
+    switch (group.target.kind) {
+      case 'new':
+        newEvents.push({ memberIds: group.members.map((a) => a.id), representativeId });
+        break;
+      case 'existing':
+        representatives.push({ eventId: group.target.eventId, articleId: representativeId });
+        break;
+    }
+  }
+  return { joins, newEvents, representatives };
+}
+
+/** « EN DIRECT – … » : titres de fils d'actualité, peu lisibles comme titre de sujet. */
+const LIVE_PREFIX = /^\s*(en direct|direct|live)\b/i;
+
+/**
+ * L'article le plus proche du centre du groupe, en préférant ceux qui ont
+ * un chapô et qui ne sont pas des directs.
+ */
+function mostRepresentative(
+  group: Group,
+  vectorOf: (article: ClusterArticle) => SparseVector,
+): ArticleId | undefined {
+  const center = normalize(group.centroid);
+  let best: { id: ArticleId; score: number } | undefined;
+  for (const article of group.members) {
+    const penalty = (article.lead === null ? 0.9 : 1) * (LIVE_PREFIX.test(article.title) ? 0.8 : 1);
+    const score = cosine(vectorOf(article), center) * penalty;
+    if (best === undefined || score > best.score) best = { id: article.id, score };
+  }
+  return best?.id;
 }
 
 function latest(articles: readonly ClusterArticle[]): Date {

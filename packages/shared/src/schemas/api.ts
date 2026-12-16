@@ -84,3 +84,17 @@ export const TodayArticlesResponseSchema = z.object({
 });
 export type TodayArticlesResponse = z.output<typeof TodayArticlesResponseSchema>;
 export type TodayArticlesResponseJson = z.input<typeof TodayArticlesResponseSchema>;
+
+/** GET /summaries/usage : consommation Mistral du jour (UTC). */
+export const MistralUsageResponseSchema = z.object({
+  enabled: z.boolean(),
+  model: z.string(),
+  day: z.iso.date(),
+  calls: z.number().int().nonnegative(),
+  promptTokens: z.number().int().nonnegative(),
+  completionTokens: z.number().int().nonnegative(),
+  dailyTokenBudget: z.number().int().positive(),
+  /** Estimation en dollars, aux tarifs publics de mistral-small (0,15 $/M en entrée, 0,60 $/M en sortie) */
+  estimatedCostUsd: z.number().nonnegative(),
+});
+export type MistralUsageResponse = z.infer<typeof MistralUsageResponseSchema>;

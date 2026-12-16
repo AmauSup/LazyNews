@@ -8,6 +8,8 @@
       <title>Premier article</title>
       <link>https://exemple.fr/articles/1</link>
       <guid isPermaLink="false">exemple-1</guid>
+      <category>Politique</category>
+      <category domain="tags">Assemblée nationale</category>
       <pubDate>Tue, 15 Dec 2026 08:30:00 +0100</pubDate>
       <description><![CDATA[<p>Un chapô avec du <strong>HTML</strong>, des entités &eacute;&amp;co et <a href="https://exemple.fr">un lien</a>.</p><img src="photo.jpg" alt="photo"/>]]></description>
     </item>

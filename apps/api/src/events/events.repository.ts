@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import type { EventId, SourceSummary, TodayArticle, TodayEvent } from '@lazynews/shared';
+import type { Category, EventId, SourceSummary, TodayArticle, TodayEvent } from '@lazynews/shared';
 import { count, countDistinct, desc, eq, gte, inArray, sql } from 'drizzle-orm';
 import type { Database } from '../db/client.js';
 import { DB } from '../db/db.module.js';
@@ -55,26 +55,37 @@ export class EventsRepository {
   }
 
   /** Applique un plan de regroupement dans une transaction : tout ou rien. */
-  async applyClusteringPlan(plan: ClusteringPlan, pending: readonly ClusterArticle[]): Promise<void> {
-    const byId = new Map(pending.map((article) => [article.id, article]));
+  async applyClusteringPlan(plan: ClusteringPlan, known: readonly ClusterArticle[]): Promise<void> {
+    // `known` : tous les articles de la fenêtre (déjà rattachés et nouveaux)
+    const byId = new Map(known.map((article) => [article.id, article]));
     await this.db.transaction(async (tx) => {
-      for (const memberIds of plan.newEvents) {
+      for (const { memberIds, representativeId } of plan.newEvents) {
         const members = memberIds.flatMap((id) => {
           const article = byId.get(id);
           return article === undefined ? [] : [article];
         });
-        const [first] = members;
-        if (first === undefined) continue;
+        const representative = byId.get(representativeId);
+        if (representative === undefined || members.length === 0) continue;
         const [created] = await tx
           .insert(events)
           .values({
-            // Titre provisoire : celui du premier article, remplacé par celui de Mistral
-            title: first.title,
+            // Titre provisoire : celui de l'article représentatif (Mistral proposera un titre neutre)
+            title: representative.title,
+            representativeArticleId: representative.id,
             lastPublishedAt: new Date(Math.max(...members.map((a) => a.publishedAt.getTime()))),
           })
           .returning({ id: events.id });
         if (created === undefined) throw new Error('Événement non créé');
         await tx.update(articles).set({ eventId: created.id }).where(inArray(articles.id, [...memberIds]));
+      }
+
+      for (const { eventId, articleId } of plan.representatives) {
+        const representative = byId.get(articleId);
+        if (representative === undefined) continue;
+        await tx
+          .update(events)
+          .set({ title: representative.title, representativeArticleId: representative.id })
+          .where(eq(events.id, eventId));
       }
 
       for (const { articleId, eventId } of plan.joins) {
@@ -136,6 +147,7 @@ export class EventsRepository {
           title: articles.title,
           lead: articles.lead,
           url: articles.url,
+          category: articles.category,
           publishedAt: articles.publishedAt,
         },
         source: { id: sources.id, name: sources.name },
@@ -171,9 +183,13 @@ export function groupIntoEvents(rows: readonly TodayEventRow[]): TodayEvent[] {
     if (latest === undefined) continue;
     const sourcesById = new Map<string, SourceSummary>(list.map((a) => [a.source.id, a.source]));
     const distinctSources = [...sourcesById.values()];
+    const representative = list.find((a) => a.id === event.representativeArticleId);
     result.push({
       id: event.id,
-      title: event.title,
+      // Titre Mistral s'il existe, sinon celui de l'article représentatif
+      title: event.headline ?? event.title,
+      lead: representative?.lead ?? list.find((a) => a.lead !== null)?.lead ?? null,
+      category: majorityCategory(list),
       lastPublishedAt: latest.publishedAt,
       sources: distinctSources,
       articles: list,
@@ -186,4 +202,20 @@ export function groupIntoEvents(rows: readonly TodayEventRow[]): TodayEvent[] {
       b.sources.length - a.sources.length ||
       b.lastPublishedAt.getTime() - a.lastPublishedAt.getTime(),
   );
+}
+
+/**
+ * Rubrique la plus fréquente ; à égalité, celle de l'article le plus récent (premier de la liste).
+ * « opinion » et « autre » ne l'emportent que si aucun article n'a de rubrique d'actualité :
+ * un sujet commenté par des chroniqueurs reste un sujet politique, international…
+ */
+export function majorityCategory(list: readonly TodayArticle[]): Category {
+  const weak = new Set<Category>(['opinion', 'autre']);
+  const news = list.filter((article) => !weak.has(article.category));
+  const pool = news.length > 0 ? news : list;
+  const counts = new Map<Category, number>();
+  for (const article of pool) counts.set(article.category, (counts.get(article.category) ?? 0) + 1);
+  let best: { category: Category; count: number } = { category: 'autre', count: 0 };
+  for (const [category, count] of counts) if (count > best.count) best = { category, count };
+  return best.category;
 }

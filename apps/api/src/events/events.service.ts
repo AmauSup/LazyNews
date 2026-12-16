@@ -23,7 +23,7 @@ export class EventsService {
     if (pending.length === 0) return { assigned: 0, eventsCreated: 0 };
 
     const plan = planClustering(existing, pending);
-    await this.eventsRepository.applyClusteringPlan(plan, pending);
+    await this.eventsRepository.applyClusteringPlan(plan, [...existing.flatMap((e) => e.articles), ...pending]);
 
     const report = { assigned: pending.length, eventsCreated: plan.newEvents.length };
     this.logger.log(

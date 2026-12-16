@@ -4,6 +4,8 @@ import { z } from 'zod';
 /** Erreurs d'un appel à Mistral, en union discriminée sur `kind`. */
 export type MistralError =
   | { readonly kind: 'NETWORK'; readonly message: string }
+  /** HTTP 429 : on s'arrête là pour ce passage, sans compter d'échec pour le sujet */
+  | { readonly kind: 'RATE_LIMITED'; readonly retryAfterSeconds: number | null }
   | { readonly kind: 'HTTP'; readonly status: number; readonly body: string }
   | { readonly kind: 'INVALID_RESPONSE'; readonly message: string };
 
@@ -11,8 +13,10 @@ export function describeMistralError(error: MistralError): string {
   switch (error.kind) {
     case 'NETWORK':
       return `Mistral injoignable : ${error.message}`;
+    case 'RATE_LIMITED':
+      return `Limite de requêtes Mistral atteinte${error.retryAfterSeconds === null ? '' : ` (réessayer dans ${error.retryAfterSeconds} s)`}`;
     case 'HTTP':
-      return `Mistral a répondu HTTP ${error.status}${error.status === 429 ? ' (limite de requêtes)' : ''}`;
+      return `Mistral a répondu HTTP ${error.status}`;
     case 'INVALID_RESPONSE':
       return `Réponse Mistral invalide : ${error.message}`;
   }
@@ -32,6 +36,23 @@ export const GeneratedSummarySchema = z.object({
 });
 export type GeneratedSummary = z.infer<typeof GeneratedSummarySchema>;
 
+const TokenUsageSchema = z.object({
+  prompt_tokens: z.number().int().nonnegative(),
+  completion_tokens: z.number().int().nonnegative(),
+});
+
+/** Tokens consommés par un appel (pour le suivi du coût). */
+export interface TokenUsage {
+  readonly promptTokens: number;
+  readonly completionTokens: number;
+}
+
+/** Résultat d'un appel réussi : le résumé et ce qu'il a coûté. */
+export interface SummaryCompletion {
+  readonly summary: GeneratedSummary;
+  readonly usage: TokenUsage | null;
+}
+
 /** Partie utile de la réponse /v1/chat/completions (le contenu peut être une chaîne ou des morceaux). */
 const ChatCompletionSchema = z.object({
   choices: z
@@ -46,10 +67,11 @@ const ChatCompletionSchema = z.object({
       }),
     )
     .min(1),
+  usage: TokenUsageSchema.optional(),
 });
 
 /** Réponse HTTP (unknown) → résumé validé. Fonction pure, testée sans réseau. */
-export function parseSummaryCompletion(body: unknown): Result<GeneratedSummary, MistralError> {
+export function parseSummaryCompletion(body: unknown): Result<SummaryCompletion, MistralError> {
   const completion = ChatCompletionSchema.safeParse(body);
   if (!completion.success) {
     return err({ kind: 'INVALID_RESPONSE', message: z.prettifyError(completion.error) });
@@ -70,7 +92,21 @@ export function parseSummaryCompletion(body: unknown): Result<GeneratedSummary, 
   if (!summary.success) {
     return err({ kind: 'INVALID_RESPONSE', message: z.prettifyError(summary.error) });
   }
-  return ok(summary.data);
+  const { usage } = completion.data;
+  return ok({
+    summary: summary.data,
+    usage:
+      usage === undefined
+        ? null
+        : { promptTokens: usage.prompt_tokens, completionTokens: usage.completion_tokens },
+  });
+}
+
+/** En-tête Retry-After (en secondes) → nombre, ou null s'il est absent ou illisible. */
+export function parseRetryAfter(header: string | null): number | null {
+  if (header === null) return null;
+  const seconds = Number(header);
+  return Number.isFinite(seconds) && seconds >= 0 ? seconds : null;
 }
 
 const MAX_ARTICLES_IN_PROMPT = 8;
@@ -86,7 +122,8 @@ const SYSTEM_PROMPT = [
 
 /** Ce dont SummaryService a besoin : une interface, pour pouvoir la simuler dans les tests. */
 export interface EventSummarizer {
-  summarizeEvent(articles: readonly SummaryInput[]): Promise<Result<GeneratedSummary, MistralError>>;
+  readonly model: string;
+  summarizeEvent(articles: readonly SummaryInput[]): Promise<Result<SummaryCompletion, MistralError>>;
 }
 
 /**
@@ -97,10 +134,10 @@ export interface EventSummarizer {
 export class MistralClient implements EventSummarizer {
   constructor(
     private readonly apiKey: string,
-    private readonly model: string,
+    readonly model: string,
   ) {}
 
-  async summarizeEvent(articles: readonly SummaryInput[]): Promise<Result<GeneratedSummary, MistralError>> {
+  async summarizeEvent(articles: readonly SummaryInput[]): Promise<Result<SummaryCompletion, MistralError>> {
     const userPrompt = articles
       .slice(0, MAX_ARTICLES_IN_PROMPT)
       .map((a) => `- [${a.sourceName}] ${a.title}${a.lead === null ? '' : ` — ${a.lead.slice(0, MAX_LEAD_IN_PROMPT)}`}`)
@@ -128,6 +165,9 @@ export class MistralClient implements EventSummarizer {
       });
     } catch (error: unknown) {
       return err({ kind: 'NETWORK', message: error instanceof Error ? error.message : String(error) });
+    }
+    if (response.status === 429) {
+      return err({ kind: 'RATE_LIMITED', retryAfterSeconds: parseRetryAfter(response.headers.get('retry-after')) });
     }
     if (!response.ok) {
       return err({ kind: 'HTTP', status: response.status, body: (await response.text()).slice(0, 500) });

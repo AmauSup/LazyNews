@@ -31,7 +31,7 @@ describe('planClustering', () => {
     const plan = planClustering([], [a, b, c]);
 
     expect(plan.joins).toEqual([]);
-    expect(plan.newEvents).toEqual([[a.id, b.id], [c.id]]);
+    expect(plan.newEvents.map((e) => e.memberIds)).toEqual([[a.id, b.id], [c.id]]);
   });
 
   it('rattache un nouvel article à un événement existant', () => {
@@ -43,6 +43,8 @@ describe('planClustering', () => {
 
     expect(plan.joins).toEqual([{ articleId: fresh.id, eventId }]);
     expect(plan.newEvents).toEqual([]);
+    // L'événement a changé : son article représentatif est recalculé
+    expect(plan.representatives.map((r) => r.eventId)).toEqual([eventId]);
   });
 
   it('sépare deux articles proches mais trop éloignés dans le temps', () => {
@@ -54,6 +56,18 @@ describe('planClustering', () => {
 
   it("isole un article sans terme exploitable", () => {
     const empty = article('EN DIRECT');
-    expect(planClustering([], [empty]).newEvents).toEqual([[empty.id]]);
+    expect(planClustering([], [empty]).newEvents).toEqual([{ memberIds: [empty.id], representativeId: empty.id }]);
+  });
+
+  it('choisit comme représentatif un article avec chapô plutôt qu’un direct', () => {
+    const live = article('EN DIRECT – Hommage à Ginette Kolinka : le RN s’entête');
+    const withLead = article(
+      'Hommage national à Ginette Kolinka : le RN défend sa participation',
+      at('2026-12-16T08:30:00Z'),
+      'La cérémonie en hommage à Ginette Kolinka a lieu jeudi aux Invalides.',
+    );
+    const [event] = planClustering([], [live, withLead]).newEvents;
+    expect(event?.memberIds).toHaveLength(2);
+    expect(event?.representativeId).toBe(withLead.id);
   });
 });

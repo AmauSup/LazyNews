@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { parseSummaryCompletion } from '../src/summaries/mistral.client.js';
+import { parseRetryAfter, parseSummaryCompletion } from '../src/summaries/mistral.client.js';
 
 const completion = (content: unknown): unknown => ({
   id: 'cmpl-1',
+  usage: { prompt_tokens: 812, completion_tokens: 95, total_tokens: 907 },
   object: 'chat.completion',
   choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content } }],
 });
@@ -13,7 +14,10 @@ describe('parseSummaryCompletion (réponse Mistral, donnée extérieure)', () =>
   it('lit un contenu sous forme de chaîne', () => {
     expect(parseSummaryCompletion(completion(summaryJson))).toEqual({
       ok: true,
-      value: { title: 'Hommage à Ginette Kolinka', summary: 'Un résumé.' },
+      value: {
+        summary: { title: 'Hommage à Ginette Kolinka', summary: 'Un résumé.' },
+        usage: { promptTokens: 812, completionTokens: 95 },
+      },
     });
   });
 
@@ -41,5 +45,11 @@ describe('parseSummaryCompletion (réponse Mistral, donnée extérieure)', () =>
 
   it('rejette une réponse sans choix', () => {
     expect(parseSummaryCompletion({ choices: [] })).toMatchObject({ ok: false });
+  });
+
+  it('lit l’en-tête Retry-After', () => {
+    expect(parseRetryAfter('30')).toBe(30);
+    expect(parseRetryAfter(null)).toBeNull();
+    expect(parseRetryAfter('demain')).toBeNull();
   });
 });

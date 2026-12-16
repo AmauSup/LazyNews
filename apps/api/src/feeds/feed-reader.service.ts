@@ -8,11 +8,12 @@ import {
   type Result,
 } from '@lazynews/shared';
 import Parser from 'rss-parser';
+import { categorize } from './categorize.js';
 import { FeedItemSchema } from './feed-item.schema.js';
 import { htmlToPlainText } from './html-to-text.js';
 
 /** Article prêt à être enregistré : les champs d'Article qui viennent du flux. */
-export type ParsedArticle = Pick<Article, 'title' | 'lead' | 'url' | 'guid' | 'publishedAt'>;
+export type ParsedArticle = Pick<Article, 'title' | 'lead' | 'url' | 'guid' | 'category' | 'publishedAt'>;
 
 /** Entrée écartée, avec sa raison typée. */
 export interface RejectedItem {
@@ -91,6 +92,7 @@ function toParsedArticle(raw: unknown): Result<ParsedArticle, RejectedItem> {
     lead: htmlToPlainText(item.content ?? item.summary),
     url: item.link,
     guid: item.guid ?? item.link,
+    category: categorize({ url: item.link, title: item.title, rssCategories: item.categories }),
     publishedAt: new Date(item.isoDate),
   });
 }

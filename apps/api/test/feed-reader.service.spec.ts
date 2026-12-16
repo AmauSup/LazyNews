@@ -20,6 +20,7 @@ describe('FeedReaderService', () => {
         lead: 'Un chapô avec du HTML, des entités é&co et un lien.',
         url: 'https://exemple.fr/articles/1',
         guid: 'exemple-1',
+        category: 'politique',
         publishedAt: new Date('2026-12-15T07:30:00.000Z'),
       });
     });

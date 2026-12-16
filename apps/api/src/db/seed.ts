@@ -14,6 +14,7 @@ const SEED_SOURCES = [
   { name: '20 Minutes', feedUrl: 'https://www.20minutes.fr/feeds/rss-une.xml' },
   { name: 'RFI', feedUrl: 'https://www.rfi.fr/fr/rss' },
   { name: 'France Inter', feedUrl: 'https://www.radiofrance.fr/franceinter/rss' },
+  { name: 'franceinfo', feedUrl: 'https://www.franceinfo.fr/titres.rss' },
 ] as const satisfies readonly NewSourceRow[];
 
 loadDotEnv();

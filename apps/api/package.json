@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "@lazynews/shared": "workspace:*",
+    "@neondatabase/serverless": "^1.2.2",
     "@nestjs/common": "^12.7.0",
     "@nestjs/core": "^12.7.0",
     "@nestjs/platform-express": "^12.7.0",

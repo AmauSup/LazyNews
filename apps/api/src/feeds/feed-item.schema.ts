@@ -15,5 +15,10 @@ export const FeedItemSchema = z.object({
   /** Description (RSS) ou contenu (Atom), souvent en HTML. */
   content: z.string().optional(),
   summary: z.string().optional(),
+  /** <category> : chaîne, ou objet { _: "texte" } quand la balise a des attributs */
+  categories: z
+    .array(z.union([z.string(), z.object({ _: z.string() }).transform((tag) => tag._)]))
+    .optional()
+    .default([]),
 });
 export type FeedItem = z.infer<typeof FeedItemSchema>;

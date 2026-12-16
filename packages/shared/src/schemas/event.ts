@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { EventIdSchema } from '../brand.js';
 import { IsoDateSchema } from '../date.js';
 import { TodayArticleSchema } from './api.js';
+import { CategorySchema } from './category.js';
 import { SourceSummarySchema } from './source.js';
 import { SummaryStateSchema } from './summary.js';
 
@@ -11,7 +12,12 @@ import { SummaryStateSchema } from './summary.js';
  */
 export const TodayEventSchema = z.object({
   id: EventIdSchema,
+  /** Titre proposé par Mistral, sinon celui de l'article le plus représentatif */
   title: z.string().min(1),
+  /** Chapô de l'article le plus représentatif du sujet */
+  lead: z.string().nullable(),
+  /** Rubrique majoritaire parmi les articles du sujet */
+  category: CategorySchema,
   lastPublishedAt: IsoDateSchema,
   /** Médias distincts qui couvrent le sujet */
   sources: z.array(SourceSummarySchema).min(1),

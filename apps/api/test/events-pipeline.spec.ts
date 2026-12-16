@@ -8,13 +8,14 @@ import { EventsService } from '../src/events/events.service.js';
 import type { ParsedArticle } from '../src/feeds/feed-reader.service.js';
 import type { EventSummarizer } from '../src/summaries/mistral.client.js';
 import { SummaryService } from '../src/summaries/summary.service.js';
+import { UsageRepository } from '../src/summaries/usage.repository.js';
 import { resetTestDb, setupTestDb } from './helpers/test-db.js';
 
 const now = new Date();
 const hoursAgo = (h: number): Date => new Date(now.getTime() - h * 3_600_000);
 
 function article(guid: string, title: string, publishedAt: Date): ParsedArticle {
-  return { guid, title, lead: null, url: `https://exemple.fr/${guid}`, publishedAt };
+  return { guid, title, lead: null, url: `https://exemple.fr/${guid}`, category: 'autre', publishedAt };
 }
 
 /** Test d'intégration : regroupement en base puis lecture des sujets du jour. */
@@ -89,6 +90,13 @@ describe('Sujets du jour (regroupement en base)', () => {
   });
 
   describe('résumés (faux client Mistral)', () => {
+    let usageRepository: UsageRepository;
+    beforeAll(() => {
+      usageRepository = new UsageRepository(client.db);
+    });
+    const service = (mistral: EventSummarizer | null, dailyTokenBudget = 100_000): SummaryService =>
+      new SummaryService(mistral, eventsRepository, usageRepository, { dailyTokenBudget });
+
     async function seedSharedEvent() {
       const monde = await createSource('monde');
       const rfi = await createSource('rfi');
@@ -101,45 +109,88 @@ describe('Sujets du jour (regroupement en base)', () => {
       await eventsService.clusterRecent(now);
     }
 
-    it('enregistre le résumé et le titre proposés par Mistral', async () => {
+    const succeeding = (received: number[] = []): EventSummarizer => ({
+      model: 'faux-modele',
+      summarizeEvent: (articles) => {
+        received.push(articles.length);
+        return Promise.resolve(
+          ok({
+            summary: { title: 'Polémique autour de l’hommage à Ginette Kolinka', summary: 'Résumé.' },
+            usage: { promptTokens: 900, completionTokens: 100 },
+          }),
+        );
+      },
+    });
+
+    it('enregistre le résumé, le titre et la consommation', async () => {
       await seedSharedEvent();
       const received: number[] = [];
-      const fake: EventSummarizer = {
-        summarizeEvent: (articles) => {
-          received.push(articles.length);
-          return Promise.resolve(ok({ title: 'Polémique autour de l’hommage à Ginette Kolinka', summary: 'Résumé.' }));
-        },
-      };
 
-      expect(await new SummaryService(fake, eventsRepository).summarizePending()).toEqual({ generated: 1, failed: 0 });
+      expect(await service(succeeding(received)).summarizePending()).toEqual({
+        generated: 1,
+        failed: 0,
+        stoppedBy: 'done',
+      });
       expect(received).toEqual([2]);
 
       const [event] = await eventsRepository.findTodayEvents(hoursAgo(24));
       expect(event?.title).toBe('Polémique autour de l’hommage à Ginette Kolinka');
       expect(event?.summary).toMatchObject({ status: 'ready', text: 'Résumé.' });
 
+      const usage = await service(succeeding()).usageToday();
+      expect(usage).toMatchObject({ calls: 1, promptTokens: 900, completionTokens: 100 });
+      expect(usage.estimatedCostUsd).toBeCloseTo((900 * 0.15 + 100 * 0.6) / 1_000_000);
+
       // Rien de nouveau dans le sujet : pas de second appel
-      expect(await new SummaryService(fake, eventsRepository).summarizePending()).toEqual({ generated: 0, failed: 0 });
+      expect(await service(succeeding(received)).summarizePending()).toMatchObject({ generated: 0 });
+      expect(received).toEqual([2]);
     });
 
     it('passe en « failed » avec la raison quand Mistral échoue', async () => {
       await seedSharedEvent();
       const failing: EventSummarizer = {
-        summarizeEvent: () => Promise.resolve(err({ kind: 'HTTP', status: 429, body: '' })),
+        model: 'faux-modele',
+        summarizeEvent: () => Promise.resolve(err({ kind: 'HTTP', status: 503, body: '' })),
       };
 
-      expect(await new SummaryService(failing, eventsRepository).summarizePending()).toEqual({ generated: 0, failed: 1 });
+      expect(await service(failing).summarizePending()).toMatchObject({ generated: 0, failed: 1 });
       const [event] = await eventsRepository.findTodayEvents(hoursAgo(24));
-      expect(event?.summary).toEqual({
-        status: 'failed',
-        reason: 'Mistral a répondu HTTP 429 (limite de requêtes)',
-        attempts: 1,
+      expect(event?.summary).toEqual({ status: 'failed', reason: 'Mistral a répondu HTTP 503', attempts: 1 });
+    });
+
+    it('sur un 429, s’arrête sans pénaliser le sujet', async () => {
+      await seedSharedEvent();
+      const limited: EventSummarizer = {
+        model: 'faux-modele',
+        summarizeEvent: () => Promise.resolve(err({ kind: 'RATE_LIMITED', retryAfterSeconds: 30 })),
+      };
+
+      expect(await service(limited).summarizePending()).toEqual({ generated: 0, failed: 0, stoppedBy: 'rate-limited' });
+      const [event] = await eventsRepository.findTodayEvents(hoursAgo(24));
+      expect(event?.summary).toEqual({ status: 'pending' });
+    });
+
+    it('ne dépasse pas le budget quotidien', async () => {
+      await seedSharedEvent();
+      await usageRepository.record(
+        (await eventsRepository.findTodayEvents(hoursAgo(24)))[0]?.id ?? fail(),
+        'faux-modele',
+        { promptTokens: 5_000, completionTokens: 0 },
+      );
+      expect(await service(succeeding(), 5_000).summarizePending()).toEqual({
+        generated: 0,
+        failed: 0,
+        stoppedBy: 'budget-exhausted',
       });
     });
 
     it('ne fait rien sans clé Mistral', async () => {
       await seedSharedEvent();
-      expect(await new SummaryService(null, eventsRepository).summarizePending()).toEqual({ generated: 0, failed: 0 });
+      expect(await service(null).summarizePending()).toEqual({ generated: 0, failed: 0, stoppedBy: 'disabled' });
     });
   });
 });
+
+function fail(): never {
+  throw new Error('Donnée de test manquante');
+}

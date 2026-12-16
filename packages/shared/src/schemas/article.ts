@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { ArticleIdSchema, SourceIdSchema } from '../brand.js';
 import { IsoDateSchema } from '../date.js';
+import { CategorySchema } from './category.js';
 
 /** Un article enregistré en base. */
 export const ArticleSchema = z.object({
@@ -12,6 +13,8 @@ export const ArticleSchema = z.object({
   url: z.url({ protocol: /^https?$/ }),
   /** Identifiant de l'entrée dans le flux (guid RSS, ou à défaut le lien). */
   guid: z.string().min(1),
+  /** Rubrique déduite du flux, de l'URL ou du titre */
+  category: CategorySchema,
   publishedAt: IsoDateSchema,
   fetchedAt: IsoDateSchema,
 });

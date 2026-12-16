@@ -1,6 +1,7 @@
-import { SUMMARY_STATUSES, type ArticleId, type EventId, type SourceId } from '@lazynews/shared';
+import { CATEGORIES, SUMMARY_STATUSES, type ArticleId, type EventId, type SourceId } from '@lazynews/shared';
 import { sql } from 'drizzle-orm';
 import {
+  type AnyPgColumn,
   boolean,
   check,
   index,
@@ -29,6 +30,7 @@ export const sources = pgTable('sources', {
 
 /** Les valeurs de l'enum viennent du schéma zod partagé : une seule source de vérité. */
 export const summaryStatus = pgEnum('summary_status', SUMMARY_STATUSES);
+export const category = pgEnum('category', CATEGORIES);
 
 /**
  * Un événement regroupe les articles qui parlent du même sujet.
@@ -39,7 +41,14 @@ export const events = pgTable(
   'events',
   {
     id: uuid('id').primaryKey().defaultRandom().$type<EventId>(),
+    /** Titre provisoire : celui de l'article le plus représentatif (mis à jour au regroupement) */
     title: text('title').notNull(),
+    /** Titre neutre proposé par Mistral ; prioritaire sur `title` quand il existe */
+    headline: text('headline'),
+    /** Article le plus proche du centre du sujet (titre et chapô affichés en attendant le résumé) */
+    representativeArticleId: uuid('representative_article_id')
+      .references((): AnyPgColumn => articles.id, { onDelete: 'set null' })
+      .$type<ArticleId>(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     lastPublishedAt: timestamp('last_published_at', { withTimezone: true }).notNull(),
     summaryStatus: summaryStatus('summary_status').notNull().default('pending'),
@@ -77,6 +86,7 @@ export const articles = pgTable(
       .$type<EventId>(),
     title: text('title').notNull(),
     lead: text('lead'),
+    category: category('category').notNull().default('autre'),
     url: text('url').notNull(),
     guid: text('guid').notNull(),
     publishedAt: timestamp('published_at', { withTimezone: true }).notNull(),
@@ -88,6 +98,22 @@ export const articles = pgTable(
     index('articles_published_at_idx').on(t.publishedAt.desc()),
     index('articles_event_id_idx').on(t.eventId),
   ],
+);
+
+/** Un appel réussi à Mistral et les tokens consommés (suivi du coût, budget quotidien). */
+export const mistralUsage = pgTable(
+  'mistral_usage',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    eventId: uuid('event_id')
+      .references(() => events.id, { onDelete: 'set null' })
+      .$type<EventId>(),
+    model: text('model').notNull(),
+    promptTokens: integer('prompt_tokens').notNull(),
+    completionTokens: integer('completion_tokens').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('mistral_usage_created_at_idx').on(t.createdAt)],
 );
 
 /** Types déduits des tables : ce qu'on lit (Select) et ce qu'on insère (Insert). */

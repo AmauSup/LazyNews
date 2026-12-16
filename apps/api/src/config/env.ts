@@ -25,6 +25,8 @@ export const EnvSchema = z.object({
     .optional()
     .transform((key) => (key === undefined || key.trim() === '' ? undefined : key.trim())),
   MISTRAL_MODEL: z.string().min(1).default('mistral-small-latest'),
+  // Plafond de tokens (entrée + sortie) par jour : au-delà, plus de résumés jusqu'au lendemain
+  MISTRAL_DAILY_TOKEN_BUDGET: z.coerce.number().int().positive().default(300_000),
 });
 
 /** Type déduit du schéma : jamais écrit à la main. */

@@ -31,14 +31,15 @@ try {
 
   const byId = new Map(rows.map((row) => [row.id, row]));
   const plan = planClustering([], rows, { ...DEFAULT_CLUSTERING_OPTIONS, threshold });
-  const groups = plan.newEvents.filter((group) => group.length > 1);
+  const groups = plan.newEvents.filter((group) => group.memberIds.length > 1);
 
   console.log(`${rows.length} articles → ${plan.newEvents.length} sujets (seuil ${threshold}), dont ${groups.length} à plusieurs articles :`);
   for (const group of groups) {
     console.log('');
-    for (const id of group) {
+    for (const id of group.memberIds) {
       const row = byId.get(id);
-      if (row !== undefined) console.log(`  [${row.sourceName}] ${row.title}`);
+      const mark = id === group.representativeId ? '★' : ' ';
+      if (row !== undefined) console.log(` ${mark} [${row.sourceName}] ${row.title}`);
     }
   }
 } finally {

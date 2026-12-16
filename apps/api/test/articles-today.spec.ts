@@ -11,7 +11,7 @@ const NOW = new Date('2026-12-16T12:00:00.000Z');
 const hoursAgo = (hours: number): Date => new Date(NOW.getTime() - hours * 3_600_000);
 
 function article(title: string, publishedAt: Date): ParsedArticle {
-  return { title, lead: null, url: `https://exemple.fr/${title}`, guid: title, publishedAt };
+  return { title, lead: null, url: `https://exemple.fr/${title}`, category: 'autre', guid: title, publishedAt };
 }
 
 describe('Articles des dernières 24 h', () => {

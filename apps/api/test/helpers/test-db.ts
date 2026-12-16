@@ -1,9 +1,8 @@
 import { fileURLToPath } from 'node:url';
 import { sql } from 'drizzle-orm';
-import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { z } from 'zod';
 import { loadDotEnv } from '../../src/config/env.js';
-import { createDbClient, type DbClient } from '../../src/db/client.js';
+import { createDbClient, runMigrations, type DbClient } from '../../src/db/client.js';
 
 const TestEnvSchema = z.object({
   TEST_DATABASE_URL: z
@@ -16,12 +15,10 @@ export async function setupTestDb(): Promise<DbClient> {
   loadDotEnv();
   const { TEST_DATABASE_URL } = TestEnvSchema.parse(process.env);
   const client = createDbClient(TEST_DATABASE_URL);
-  await migrate(client.db, {
-    migrationsFolder: fileURLToPath(new URL('../../drizzle', import.meta.url)),
-  });
+  await runMigrations(client, fileURLToPath(new URL('../../drizzle', import.meta.url)));
   return client;
 }
 
 export async function resetTestDb(client: DbClient): Promise<void> {
-  await client.db.execute(sql`TRUNCATE articles, events, sources RESTART IDENTITY CASCADE`);
+  await client.db.execute(sql`TRUNCATE mistral_usage, articles, events, sources RESTART IDENTITY CASCADE`);
 }

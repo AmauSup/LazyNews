@@ -40,6 +40,7 @@ export class ArticlesRepository {
         title: articles.title,
         lead: articles.lead,
         url: articles.url,
+        category: articles.category,
         publishedAt: articles.publishedAt,
         source: { id: sources.id, name: sources.name },
       })
