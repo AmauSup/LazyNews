@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import type { IngestResponse, SourceIngestReport } from '@lazynews/shared';
+import type { IngestResponse, SourceId, SourceIngestReport } from '@lazynews/shared';
 import { ArticlesRepository } from '../articles/articles.repository.js';
 import type { SourceRow } from '../db/schema.js';
 import { FeedReaderService } from '../feeds/feed-reader.service.js';
@@ -25,9 +25,14 @@ export class IngestService {
     return this.running;
   }
 
-  private async run(): Promise<IngestResponse> {
+  /** Lit les sources demandées, ou toutes les sources actives si aucune liste n'est donnée. */
+  ingest(sourceIds?: readonly SourceId[]): Promise<IngestResponse> {
+    return sourceIds === undefined ? this.ingestAllActive() : this.run(sourceIds);
+  }
+
+  private async run(sourceIds?: readonly SourceId[]): Promise<IngestResponse> {
     const startedAt = new Date();
-    const activeSources = await this.sourcesRepository.findActive();
+    const activeSources = await this.sourcesRepository.findActive(sourceIds);
     const reports = await Promise.all(activeSources.map((source) => this.ingestSource(source)));
     const inserted = reports.reduce(
       (total, report) => total + (report.status === 'success' ? report.inserted : 0),

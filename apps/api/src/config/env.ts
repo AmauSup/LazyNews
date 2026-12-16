@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { validateCronExpression } from 'cron';
 import { z } from 'zod';
 
 /**
@@ -13,7 +14,10 @@ export const EnvSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65_535).default(3000),
   // Même variable en local (Docker) et sur Neon : seul le contenu change
   DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
-  INGEST_CRON: z.string().min(1).default('*/30 * * * *'),
+  INGEST_CRON: z
+    .string()
+    .default('*/30 * * * *')
+    .refine((expression) => validateCronExpression(expression).valid, 'Expression cron invalide'),
 });
 
 /** Type déduit du schéma : jamais écrit à la main. */

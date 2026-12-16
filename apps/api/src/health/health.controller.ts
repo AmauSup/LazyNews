@@ -1,12 +1,12 @@
 import { Controller, Get } from '@nestjs/common';
 import { HealthResponseSchema, type HealthResponse } from '@lazynews/shared';
-import { validateResponse } from '../common/validate-response.js';
+import { encodeResponse } from '../common/encode-response.js';
 
 @Controller('health')
 export class HealthController {
   @Get()
   check(): HealthResponse {
-    return validateResponse(HealthResponseSchema, {
+    return encodeResponse(HealthResponseSchema, {
       status: 'ok',
       uptimeSeconds: Math.round(process.uptime()),
     });

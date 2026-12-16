@@ -45,3 +45,13 @@ export const IngestResponseSchema = z.object({
   sources: z.array(SourceIngestReportSchema),
 });
 export type IngestResponse = z.output<typeof IngestResponseSchema>;
+export type IngestResponseJson = z.input<typeof IngestResponseSchema>;
+
+/** Corps (optionnel) de POST /ingest : limiter la lecture à certains médias. */
+export const IngestRequestSchema = z
+  .object({
+    sourceIds: z.array(SourceIdSchema).min(1).optional(),
+  })
+  // Requête sans corps → objet vide → toutes les sources actives
+  .default({});
+export type IngestRequest = z.output<typeof IngestRequestSchema>;
