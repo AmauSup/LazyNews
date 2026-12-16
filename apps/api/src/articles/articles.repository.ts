@@ -1,10 +1,11 @@
 import { Inject, Injectable } from '@nestjs/common';
-import type { SourceId, TodayArticle } from '@lazynews/shared';
+import type { SourceId } from '@lazynews/shared';
 import { desc, eq, gte } from 'drizzle-orm';
 import type { Database } from '../db/client.js';
 import { DB } from '../db/db.module.js';
 import { articles, sources } from '../db/schema.js';
 import type { ParsedArticle } from '../feeds/feed-reader.service.js';
+import type { ArticleWithSourceRow } from './article.presenter.js';
 
 /** Garde-fou : nombre maximum d'articles renvoyés par requête. */
 const MAX_ARTICLES = 500;
@@ -28,12 +29,8 @@ export class ArticlesRepository {
     return inserted.length;
   }
 
-  /**
-   * Articles publiés depuis `since`, du plus récent au plus ancien.
-   * Le type de retour est celui du schéma partagé : si la sélection ne
-   * correspond pas à TodayArticle, la compilation échoue.
-   */
-  findPublishedSince(since: Date): Promise<TodayArticle[]> {
+  /** Articles publiés depuis `since`, du plus récent au plus ancien (lignes brutes, mises en forme par le presenter). */
+  findPublishedSince(since: Date): Promise<ArticleWithSourceRow[]> {
     return this.db
       .select({
         id: articles.id,

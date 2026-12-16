@@ -2,6 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import type { Category, EventId, SourceSummary, TodayArticle, TodayEvent } from '@lazynews/shared';
 import { count, countDistinct, desc, eq, gte, inArray, sql } from 'drizzle-orm';
 import type { Database } from '../db/client.js';
+import { ArticlePresenter } from '../articles/article.presenter.js';
 import { DB } from '../db/db.module.js';
 import { articles, events, sources, type EventRow } from '../db/schema.js';
 import type { ClusterArticle, ClusteringPlan, ExistingEvent } from './clustering/plan-clustering.js';
@@ -159,7 +160,7 @@ export class EventsRepository {
       .where(gte(articles.publishedAt, since))
       .orderBy(desc(articles.publishedAt));
     return groupIntoEvents(
-      rows.map(({ article, source, event }) => ({ article: { ...article, source }, event })),
+      rows.map(({ article, source, event }) => ({ article: ArticlePresenter.toTodayArticle({ ...article, source }), event })),
     );
   }
 }

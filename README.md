@@ -64,6 +64,9 @@ Sur un téléphone physique, indiquer l'adresse de l'API : `EXPO_PUBLIC_API_URL=
 | `POST /ingest`         | Lit les flux, regroupe, lance les résumés. Corps optionnel : `{ "sourceIds": ["<uuid>", …] }` |
 | `GET /events/today`    | Sujets des dernières 24 h (les plus couverts d'abord), avec articles et résumé |
 | `GET /articles/today`  | Articles des dernières 24 h, du plus récent au plus ancien                    |
+| `GET /sources`         | Médias, avec leur nombre d'articles des dernières 24 h                       |
+| `POST /sources`        | Ajoute un média : `{ "name", "feedUrl", "isActive"? }` (409 si l'URL existe déjà) |
+| `PATCH /sources/:id`   | Modifie un média : seulement les champs envoyés (404 s'il n'existe pas)       |
 | `GET /summaries/usage` | Consommation Mistral du jour : appels, tokens, budget, coût estimé            |
 
 ### Neon

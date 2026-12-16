@@ -9,3 +9,4 @@ export * from './schemas/summary.js';
 export * from './schemas/api.js';
 export * from './schemas/event.js';
 export * from './schemas/category.js';
+export * from './dto/source.dto.js';
