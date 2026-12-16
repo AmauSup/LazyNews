@@ -1,0 +1,5 @@
+{
+  // Réglages Expo (bundler, JSX) + la même rigueur que l'API
+  "extends": ["expo/tsconfig.base", "../../tsconfig.strict.json"],
+  "include": ["**/*.ts", "**/*.tsx", "expo-env.d.ts"]
+}
