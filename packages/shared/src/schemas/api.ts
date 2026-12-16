@@ -1,7 +1,9 @@
 import { z } from 'zod';
 import { SourceIdSchema } from '../brand.js';
 import { IsoDateSchema } from '../date.js';
+import { ArticleSchema } from './article.js';
 import { FeedErrorSchema } from './feed.js';
+import { SourceSummarySchema } from './source.js';
 
 /**
  * Schémas des réponses HTTP de l'API.
@@ -55,3 +57,25 @@ export const IngestRequestSchema = z
   // Requête sans corps → objet vide → toutes les sources actives
   .default({});
 export type IngestRequest = z.output<typeof IngestRequestSchema>;
+
+/**
+ * Article tel que l'affiche l'appli : on retire les champs internes
+ * (guid, date de récupération) et on embarque le nom du média.
+ * Construit à partir d'ArticleSchema : aucun champ n'est redéclaré.
+ */
+export const TodayArticleSchema = ArticleSchema.omit({
+  sourceId: true,
+  guid: true,
+  fetchedAt: true,
+}).extend({
+  source: SourceSummarySchema,
+});
+export type TodayArticle = z.output<typeof TodayArticleSchema>;
+
+/** GET /articles/today : articles des dernières 24 h, du plus récent au plus ancien. */
+export const TodayArticlesResponseSchema = z.object({
+  since: IsoDateSchema,
+  articles: z.array(TodayArticleSchema),
+});
+export type TodayArticlesResponse = z.output<typeof TodayArticlesResponseSchema>;
+export type TodayArticlesResponseJson = z.input<typeof TodayArticlesResponseSchema>;
