@@ -1,5 +1,17 @@
-import type { ArticleId, SourceId } from '@lazynews/shared';
-import { boolean, index, pgTable, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
+import { SUMMARY_STATUSES, type ArticleId, type EventId, type SourceId } from '@lazynews/shared';
+import { sql } from 'drizzle-orm';
+import {
+  boolean,
+  check,
+  index,
+  integer,
+  pgEnum,
+  pgTable,
+  text,
+  timestamp,
+  unique,
+  uuid,
+} from 'drizzle-orm/pg-core';
 
 /**
  * Schéma de la base. `$type<SourceId>()` relie la colonne au type branded :
@@ -15,6 +27,42 @@ export const sources = pgTable('sources', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
+/** Les valeurs de l'enum viennent du schéma zod partagé : une seule source de vérité. */
+export const summaryStatus = pgEnum('summary_status', SUMMARY_STATUSES);
+
+/**
+ * Un événement regroupe les articles qui parlent du même sujet.
+ * L'état du résumé (union discriminée côté TypeScript) est stocké à plat ;
+ * les contraintes CHECK garantissent qu'il reste cohérent en base.
+ */
+export const events = pgTable(
+  'events',
+  {
+    id: uuid('id').primaryKey().defaultRandom().$type<EventId>(),
+    title: text('title').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    lastPublishedAt: timestamp('last_published_at', { withTimezone: true }).notNull(),
+    summaryStatus: summaryStatus('summary_status').notNull().default('pending'),
+    summaryText: text('summary_text'),
+    summaryGeneratedAt: timestamp('summary_generated_at', { withTimezone: true }),
+    summaryFailureReason: text('summary_failure_reason'),
+    summaryAttempts: integer('summary_attempts').notNull().default(0),
+    /** Nombre d'articles au moment du dernier résumé (pour le régénérer si le sujet grossit) */
+    summarizedArticleCount: integer('summarized_article_count').notNull().default(0),
+  },
+  (t) => [
+    index('events_last_published_at_idx').on(t.lastPublishedAt.desc()),
+    check(
+      'events_summary_ready_check',
+      sql`${t.summaryStatus} <> 'ready' OR (${t.summaryText} IS NOT NULL AND ${t.summaryGeneratedAt} IS NOT NULL)`,
+    ),
+    check(
+      'events_summary_failed_check',
+      sql`${t.summaryStatus} <> 'failed' OR (${t.summaryFailureReason} IS NOT NULL AND ${t.summaryAttempts} > 0)`,
+    ),
+  ],
+);
+
 export const articles = pgTable(
   'articles',
   {
@@ -23,6 +71,10 @@ export const articles = pgTable(
       .notNull()
       .references(() => sources.id, { onDelete: 'cascade' })
       .$type<SourceId>(),
+    /** null tant que l'article n'a pas été rattaché à un événement */
+    eventId: uuid('event_id')
+      .references(() => events.id, { onDelete: 'set null' })
+      .$type<EventId>(),
     title: text('title').notNull(),
     lead: text('lead'),
     url: text('url').notNull(),
@@ -34,11 +86,13 @@ export const articles = pgTable(
     // Règle des doublons : un même guid ne peut apparaître qu'une fois par média
     unique('articles_source_guid_unique').on(t.sourceId, t.guid),
     index('articles_published_at_idx').on(t.publishedAt.desc()),
+    index('articles_event_id_idx').on(t.eventId),
   ],
 );
 
 /** Types déduits des tables : ce qu'on lit (Select) et ce qu'on insère (Insert). */
 export type SourceRow = typeof sources.$inferSelect;
 export type NewSourceRow = typeof sources.$inferInsert;
+export type EventRow = typeof events.$inferSelect;
 export type ArticleRow = typeof articles.$inferSelect;
 export type NewArticleRow = typeof articles.$inferInsert;

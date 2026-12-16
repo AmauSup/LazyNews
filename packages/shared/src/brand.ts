@@ -11,3 +11,6 @@ export type SourceId = z.infer<typeof SourceIdSchema>;
 
 export const ArticleIdSchema = z.uuid().brand<'ArticleId'>();
 export type ArticleId = z.infer<typeof ArticleIdSchema>;
+
+export const EventIdSchema = z.uuid().brand<'EventId'>();
+export type EventId = z.infer<typeof EventIdSchema>;

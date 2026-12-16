@@ -23,5 +23,5 @@ export async function setupTestDb(): Promise<DbClient> {
 }
 
 export async function resetTestDb(client: DbClient): Promise<void> {
-  await client.db.execute(sql`TRUNCATE articles, sources RESTART IDENTITY CASCADE`);
+  await client.db.execute(sql`TRUNCATE articles, events, sources RESTART IDENTITY CASCADE`);
 }

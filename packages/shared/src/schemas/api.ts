@@ -45,6 +45,11 @@ export const IngestResponseSchema = z.object({
   startedAt: IsoDateSchema,
   finishedAt: IsoDateSchema,
   sources: z.array(SourceIngestReportSchema),
+  /** Regroupement des nouveaux articles en événements */
+  clustering: z.object({
+    assigned: z.number().int().nonnegative(),
+    eventsCreated: z.number().int().nonnegative(),
+  }),
 });
 export type IngestResponse = z.output<typeof IngestResponseSchema>;
 export type IngestResponseJson = z.input<typeof IngestResponseSchema>;

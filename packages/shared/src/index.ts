@@ -7,3 +7,4 @@ export * from './schemas/article.js';
 export * from './schemas/feed.js';
 export * from './schemas/summary.js';
 export * from './schemas/api.js';
+export * from './schemas/event.js';

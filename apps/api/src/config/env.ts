@@ -18,6 +18,13 @@ export const EnvSchema = z.object({
     .string()
     .default('*/30 * * * *')
     .refine((expression) => validateCronExpression(expression).valid, 'Expression cron invalide'),
+  // Facultative : sans clé, les sujets sont regroupés mais pas résumés.
+  // Une valeur vide (« MISTRAL_API_KEY= ») compte comme absente.
+  MISTRAL_API_KEY: z
+    .string()
+    .optional()
+    .transform((key) => (key === undefined || key.trim() === '' ? undefined : key.trim())),
+  MISTRAL_MODEL: z.string().min(1).default('mistral-small-latest'),
 });
 
 /** Type déduit du schéma : jamais écrit à la main. */
