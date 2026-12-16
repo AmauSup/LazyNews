@@ -1,16 +1,16 @@
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { colors } from '../../theme';
-import { ArticleCard } from './ArticleCard';
+import { EventCard } from './EventCard';
 import { errorMessage, type TodayScreenState } from './today-state';
-import { useTodayArticles } from './useTodayArticles';
+import { useTodayEvents } from './useTodayEvents';
 
 export function TodayScreen() {
-  const { state, reload } = useTodayArticles();
+  const { state, reload } = useTodayEvents();
 
   return (
     <View style={styles.screen}>
       <View style={styles.column}>
-        <Text style={styles.heading}>Articles du jour</Text>
+        <Text style={styles.heading}>Sujets du jour</Text>
         <Content state={state} onRetry={reload} />
       </View>
     </View>
@@ -44,10 +44,13 @@ function Content({ state, onRetry }: { state: TodayScreenState; onRetry: () => v
     case 'success':
       return (
         <FlatList
-          data={state.articles}
-          keyExtractor={(article) => article.id}
-          renderItem={({ item }) => <ArticleCard article={item} />}
+          data={state.events}
+          keyExtractor={(event) => event.id}
+          renderItem={({ item }) => <EventCard event={item} summariesEnabled={state.summariesEnabled} />}
           contentContainerStyle={styles.list}
+          // Tirer vers le bas pour recharger (les résumés arrivent après la lecture des flux)
+          refreshing={false}
+          onRefresh={onRetry}
         />
       );
   }

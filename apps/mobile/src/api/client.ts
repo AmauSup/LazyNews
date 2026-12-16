@@ -1,10 +1,4 @@
-import {
-  err,
-  ok,
-  TodayArticlesResponseSchema,
-  type Result,
-  type TodayArticlesResponse,
-} from '@lazynews/shared';
+import { err, ok, TodayEventsResponseSchema, type Result, type TodayEventsResponse } from '@lazynews/shared';
 import { z } from 'zod';
 import { config } from '../config';
 
@@ -15,16 +9,18 @@ export type ApiError =
   | { readonly kind: 'INVALID_RESPONSE'; readonly details: string };
 
 /**
- * Appelle GET /articles/today.
- * Le JSON reçu est `unknown` : il est validé par le schéma partagé, qui
- * transforme au passage les dates ISO en objets Date (codec zod).
+ * GET générique : le type du résultat est déduit du schéma passé en paramètre.
+ * Le JSON reçu est `unknown` ; il n'est utilisable qu'une fois validé (et ses
+ * dates ISO transformées en objets Date par le codec du schéma).
  */
-export async function fetchTodayArticles(
+export async function getJson<S extends z.ZodType>(
+  path: `/${string}`,
+  schema: S,
   signal?: AbortSignal,
-): Promise<Result<TodayArticlesResponse, ApiError>> {
+): Promise<Result<z.output<S>, ApiError>> {
   let response: Response;
   try {
-    response = await fetch(`${config.EXPO_PUBLIC_API_URL}/articles/today`, signal ? { signal } : {});
+    response = await fetch(`${config.EXPO_PUBLIC_API_URL}${path}`, signal ? { signal } : {});
   } catch (error: unknown) {
     return err({ kind: 'NETWORK', message: error instanceof Error ? error.message : String(error) });
   }
@@ -36,9 +32,14 @@ export async function fetchTodayArticles(
   } catch {
     return err({ kind: 'INVALID_RESPONSE', details: 'Réponse non JSON' });
   }
-  const parsed = TodayArticlesResponseSchema.safeParse(json);
+  const parsed = schema.safeParse(json);
   if (!parsed.success) {
     return err({ kind: 'INVALID_RESPONSE', details: z.prettifyError(parsed.error) });
   }
   return ok(parsed.data);
+}
+
+/** Sujets des dernières 24 h. */
+export function fetchTodayEvents(signal?: AbortSignal): Promise<Result<TodayEventsResponse, ApiError>> {
+  return getJson('/events/today', TodayEventsResponseSchema, signal);
 }

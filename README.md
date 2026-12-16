@@ -1,7 +1,12 @@
 # LazyNews
 
 LazyNews rassemble l'actualité de médias fiables à partir de leurs flux RSS, dans une appli Android et web.
-Prochaines étapes : regrouper les articles par événement et les résumer avec Mistral.
+Les articles qui parlent du même événement sont regroupés sur une seule carte (« Le Monde, RFI et Libération en parlent »), puis résumés par Mistral.
+
+```
+flux RSS ──► lecture + validation ──► articles ──► regroupement (TF-IDF) ──► sujets ──► résumé (Mistral) ──► appli
+             toutes les 30 min        (sans doublon)   local, instantané                   en arrière-plan
+```
 
 | Dossier           | Rôle                                                                                 |
 | ----------------- | ------------------------------------------------------------------------------------ |
@@ -25,6 +30,14 @@ Au premier lancement la base est vide. La lecture des flux tourne toutes les 30 
 pnpm ingest       # = curl -X POST http://localhost:3000/ingest
 ```
 
+**Résumés Mistral** : renseigner `MISTRAL_API_KEY` dans `.env` (clé sur https://console.mistral.ai), puis relancer l'API. Sans clé, tout fonctionne sauf les résumés : les cartes affichent le chapô du dernier article.
+
+### Regroupement et résumés
+
+- **Regroupement** ([plan-clustering.ts](apps/api/src/events/clustering/plan-clustering.ts)) : après chaque lecture, chaque nouvel article est comparé aux sujets des dernières 48 h. La comparaison est une similarité cosinus TF-IDF sur le titre (poids double) et le chapô, après suppression des accents, des mots vides et des années, et réduction des mots à leur racine. Au-dessus du seuil (0,2), l'article rejoint le sujet le plus proche ; sinon il crée un nouveau sujet. Le calcul est local, gratuit et déterministe.
+- **Réglage du seuil** : `pnpm --filter @lazynews/api events:preview 0.25` affiche les regroupements obtenus sur les articles en base, sans rien écrire.
+- **Résumés** ([summary.service.ts](apps/api/src/summaries/summary.service.ts)) : seuls les sujets couverts par **au moins 2 médias** sont résumés, au plus 10 par passage. Un résumé est régénéré quand le sujet reçoit de nouveaux articles. Une génération ratée est retentée jusqu'à 3 fois. Mistral propose aussi un titre neutre, qui remplace le titre provisoire du sujet (celui du premier article).
+
 ### Autres commandes
 
 | Commande                                   | Effet                                                      |
@@ -41,7 +54,8 @@ Sur un téléphone physique, indiquer l'adresse de l'API : `EXPO_PUBLIC_API_URL=
 | Route                  | Description                                                                   |
 | ---------------------- | ----------------------------------------------------------------------------- |
 | `GET /health`          | État de l'API                                                                 |
-| `POST /ingest`         | Lit les flux maintenant. Corps optionnel : `{ "sourceIds": ["<uuid>", …] }`   |
+| `POST /ingest`         | Lit les flux, regroupe, lance les résumés. Corps optionnel : `{ "sourceIds": ["<uuid>", …] }` |
+| `GET /events/today`    | Sujets des dernières 24 h (les plus couverts d'abord), avec articles et résumé |
 | `GET /articles/today`  | Articles des dernières 24 h, du plus récent au plus ancien                    |
 
 ### Passer sur Neon
@@ -51,17 +65,20 @@ Seule la variable `DATABASE_URL` change (URL fournie par Neon, avec `?sslmode=re
 ## Base de données
 
 ```
-sources                                  articles
-───────────────────────────              ─────────────────────────────────────────
-id          uuid  PK          ◄───┐      id            uuid  PK
-name        text                  └───── source_id     uuid  FK → sources (cascade)
-feed_url    text  UNIQUE                 title         text
-is_active   boolean                      lead          text  NULL (chapô en texte brut)
-created_at  timestamptz                  url           text
-                                         guid          text
-                                         published_at  timestamptz  (index DESC)
-                                         fetched_at    timestamptz
-                                         UNIQUE (source_id, guid)  ← règle des doublons
+sources                          articles                                   events
+─────────────────────────        ──────────────────────────────────         ─────────────────────────────────────
+id          uuid  PK   ◄───┐     id            uuid  PK                ┌──► id                       uuid  PK
+name        text           └──── source_id     uuid  FK (cascade)      │    title                    text
+feed_url    text  UNIQUE         event_id      uuid  FK NULL (set null)┘    created_at               timestamptz
+is_active   boolean              title         text                         last_published_at        timestamptz
+created_at  timestamptz          lead          text  NULL                   summary_status           enum pending|ready|failed
+                                 url           text                         summary_text             text NULL
+                                 guid          text                         summary_generated_at     timestamptz NULL
+                                 published_at  timestamptz (index)          summary_failure_reason   text NULL
+                                 fetched_at    timestamptz                  summary_attempts         int
+                                 UNIQUE (source_id, guid)                   summarized_article_count int
+                                                                            CHECK ready  ⇒ text et generated_at
+                                                                            CHECK failed ⇒ reason et attempts > 0
 ```
 
 ---
@@ -291,7 +308,7 @@ $ curl -X POST localhost:3000/ingest -H 'content-type: application/json' -d '{"s
 
 ### 7. Unions discriminées pour les états
 
-**État futur d'un résumé (préparé, pas encore utilisé)** ([summary.ts](packages/shared/src/schemas/summary.ts)). Chaque état ne porte que les champs qui le concernent : `text` n'existe pas tant que le résumé n'est pas prêt.
+**État du résumé d'un sujet** ([summary.ts](packages/shared/src/schemas/summary.ts)). Chaque état ne porte que les champs qui le concernent : `text` n'existe pas tant que le résumé n'est pas prêt.
 
 ```ts
 export const SummaryStateSchema = z.discriminatedUnion('status', [
@@ -304,14 +321,68 @@ export type SummaryState = z.output<typeof SummaryStateSchema>;
 // | { status: 'failed'; reason: string; attempts: number }
 ```
 
-**État de l'écran « Articles du jour »** ([today-state.ts](apps/mobile/src/features/today/today-state.ts)) :
+**En base, l'union est stockée à plat**, avec des colonnes nullables protégées par des contraintes CHECK. Deux fonctions exhaustives font la conversion ([summary-state.ts](apps/api/src/summaries/summary-state.ts)), et la cohérence est garantie des deux côtés :
+
+```ts
+export function summaryStateFromColumns(row: SummaryColumns): SummaryState {
+  switch (row.summaryStatus) {
+    case 'pending': return { status: 'pending' };
+    case 'ready':
+      if (row.summaryText === null || row.summaryGeneratedAt === null) throw new Error('…');
+      return { status: 'ready', text: row.summaryText, generatedAt: row.summaryGeneratedAt };
+    case 'failed': /* … */
+  }
+}
+```
+
+Les transitions sont une **fonction pure**, testée sans base ni réseau :
+
+```ts
+export function nextSummaryState(current: SummaryState, outcome: Result<string, string>, now: Date): SummaryState {
+  if (outcome.ok) return { status: 'ready', text: outcome.value, generatedAt: now };
+  switch (current.status) {
+    case 'ready':   return current;                                            // on garde l'ancien résumé
+    case 'pending': return { status: 'failed', reason: outcome.error, attempts: 1 };
+    case 'failed':  return { status: 'failed', reason: outcome.error, attempts: current.attempts + 1 };
+  }
+}
+```
+
+**Les valeurs de l'enum PostgreSQL viennent du paquet partagé.** Un tuple `as const` sert à la fois à zod et à Drizzle (`pgEnum` exige un tuple non vide, un simple `string[]` est refusé) :
+
+```ts
+export const SUMMARY_STATUSES = ['pending', 'ready', 'failed'] as const;   // shared
+export const SummaryStatusSchema = z.enum(SUMMARY_STATUSES);
+export const summaryStatus = pgEnum('summary_status', SUMMARY_STATUSES);   // api/db/schema.ts
+```
+
+**Un client Mistral impossible à appeler sans clé.** Le constructeur exige une `string`. Sans `MISTRAL_API_KEY`, le module injecte `null`, et le type `EventSummarizer | null` oblige le service à traiter ce cas. Le service dépend d'une **interface** et pas de la classe : une classe qui a des membres `private` est nominale en TypeScript, et un faux client écrit dans un test ne lui serait pas assignable.
+
+```ts
+export interface EventSummarizer {
+  summarizeEvent(articles: readonly SummaryInput[]): Promise<Result<GeneratedSummary, MistralError>>;
+}
+useFactory: (env: Env): EventSummarizer | null =>
+  env.MISTRAL_API_KEY === undefined ? null : new MistralClient(env.MISTRAL_API_KEY, env.MISTRAL_MODEL),
+```
+
+La réponse de Mistral est une donnée extérieure comme une autre. Le JSON reçu est validé, puis le contenu généré par le modèle est validé à son tour par `GeneratedSummarySchema` ([mistral.client.ts](apps/api/src/summaries/mistral.client.ts)).
+
+**État de l'écran « Sujets du jour »** ([today-state.ts](apps/mobile/src/features/today/today-state.ts)) :
 
 ```ts
 export type TodayScreenState =
   | { readonly status: 'loading' }
   | { readonly status: 'empty' }
   | { readonly status: 'error'; readonly error: ApiError }
-  | { readonly status: 'success'; readonly articles: readonly TodayArticle[] };
+  | { readonly status: 'success'; readonly events: readonly TodayEvent[]; readonly summariesEnabled: boolean };
+```
+
+L'appli utilise un `GET` générique : le type du résultat est déduit du schéma passé en paramètre.
+
+```ts
+export async function getJson<S extends z.ZodType>(path: `/${string}`, schema: S): Promise<Result<z.output<S>, ApiError>>
+getJson('/events/today', TodayEventsResponseSchema);   // → Result<TodayEventsResponse, ApiError>
 ```
 
 Avec une union, les états impossibles ne peuvent pas être représentés (par exemple `loading: true` et `error` présents en même temps, comme avec trois booléens). Le rendu est un `switch` exhaustif : si on ajoute un état, TypeScript et ESLint signalent tous les endroits à compléter.
@@ -322,7 +393,7 @@ switch (state.status) {
   case 'loading': return <ActivityIndicator />;
   case 'empty':   return <Text>Pas encore de sujets aujourd'hui.</Text>;
   case 'error':   return <ErrorView message={errorMessage(state.error)} onRetry={onRetry} />;
-  case 'success': return <FlatList data={state.articles} /* … */ />;   // articles accessible ici seulement
+  case 'success': return <FlatList data={state.events} /* … */ />;   // events accessible ici seulement
 }
 ```
 
@@ -354,7 +425,12 @@ pnpm db:up && pnpm test
   - en plus : flux injoignable (`FEED_UNREACHABLE`).
 - **Règle des doublons** ([duplicates.spec.ts](apps/api/test/duplicates.spec.ts)), sur un vrai PostgreSQL (base `lazynews_test`) : une deuxième lecture du même flux n'insère rien, un doublon dans un même lot est ignoré, et un même `guid` reste accepté pour deux médias différents.
 - **Articles du jour** ([articles-today.spec.ts](apps/api/test/articles-today.spec.ts)) : fenêtre de 24 h, tri, encodage et décodage des dates.
-- **État de l'écran** ([today-state.test.ts](apps/mobile/src/features/today/today-state.test.ts)) : passage de la réponse de l'API à l'état de l'écran.
+- **Regroupement** ([clustering.spec.ts](apps/api/test/clustering.spec.ts)) : même sujet regroupé, sujets différents séparés, rattachement à un sujet existant, écart de temps maximal.
+- **Résumés** :
+  - transitions d'état et conversion union ↔ colonnes ([summary-state.spec.ts](apps/api/test/summary-state.spec.ts)) ;
+  - analyse de la réponse Mistral : chaîne, morceaux de texte, JSON invalide ([mistral-response.spec.ts](apps/api/test/mistral-response.spec.ts)).
+- **Pipeline en base** ([events-pipeline.spec.ts](apps/api/test/events-pipeline.spec.ts)) : regroupement, tri des sujets, rattachement tardif, puis résumés avec un faux client Mistral (succès, échec 429, absence de clé).
+- **État de l'écran** ([today-state.test.ts](apps/mobile/src/features/today/today-state.test.ts)) : passage de la réponse de l'API à l'état de l'écran, et choix entre résumé, message d'attente et chapô.
 
 ## Médias de départ
 
