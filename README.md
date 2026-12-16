@@ -98,6 +98,8 @@ id, event_id (FK NULL), model, prompt_tokens, completion_tokens, created_at
 
 ## Typage
 
+> **Définitions et preuves citées** (fichier et ligne de chaque technique, 19 preuves vérifiées par le compilateur) : voir [docs/TYPAGE.md](docs/TYPAGE.md).
+
 Objectif : **tout ce qui vient de l'extérieur est validé, tout le reste est prouvé par le compilateur.**
 Chaque type est écrit une seule fois, généralement sous forme de schéma zod, et tous les autres en sont déduits.
 
