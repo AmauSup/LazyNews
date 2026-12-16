@@ -27,7 +27,7 @@ pnpm dev          # API sur http://localhost:3000 + appli web sur http://localho
 Au premier lancement la base est vide. La lecture des flux tourne toutes les 30 minutes ; pour la déclencher tout de suite :
 
 ```bash
-pnpm ingest       # = curl -X POST http://localhost:3000/ingest
+pnpm ingest       # dans un 2ᵉ terminal, pendant que « pnpm dev » tourne
 ```
 
 **Résumés Mistral** : renseigner `MISTRAL_API_KEY` dans `.env` (clé sur https://console.mistral.ai), puis relancer l'API. Sans clé, tout fonctionne sauf les résumés : les cartes affichent le chapô de l'article le plus représentatif. La consommation du jour est visible sur `GET /summaries/usage` (appels, tokens, coût estimé), et `MISTRAL_DAILY_TOKEN_BUDGET` plafonne les tokens par jour.

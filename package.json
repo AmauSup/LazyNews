@@ -17,7 +17,7 @@
     "db:generate": "pnpm --filter @lazynews/api db:generate",
     "db:migrate": "pnpm --filter @lazynews/api db:migrate",
     "db:seed": "pnpm --filter @lazynews/api db:seed",
-    "ingest": "curl -s -X POST http://localhost:3000/ingest"
+    "ingest": "node scripts/ingest.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
