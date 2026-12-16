@@ -1,4 +1,4 @@
-import type { Result, TodayEvent, TodayEventsResponse } from '@lazynews/shared';
+import { assertNever, type Result, type TodayEvent, type TodayEventsResponse } from '@lazynews/shared';
 import type { ApiError } from '../../api/client';
 
 /**
@@ -41,6 +41,9 @@ export function errorMessage(error: ApiError): string {
       return `Le serveur a répondu avec une erreur (${error.status}).`;
     case 'INVALID_RESPONSE':
       return 'La réponse du serveur est inattendue.';
+    default:
+      // Tous les cas sont traités : ici `error` est de type never
+      return assertNever(error);
   }
 }
 

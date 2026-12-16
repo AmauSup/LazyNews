@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { err, ok, type Result, type SourceId } from '@lazynews/shared';
 import { and, asc, count, eq, gte, inArray } from 'drizzle-orm';
+import type { Repository } from '../common/repository.js';
 import type { Database } from '../db/client.js';
 import { DB } from '../db/db.module.js';
 import { articles, sources, type NewSourceRow, type SourceRow } from '../db/schema.js';
@@ -29,8 +30,19 @@ export type SourceWithStats = Pick<SourceRow, 'id' | 'name' | 'isActive'> & {
 export type SourceWriteError = 'NOT_FOUND' | 'DUPLICATE_FEED_URL';
 
 @Injectable()
-export class SourcesRepository {
+export class SourcesRepository implements Repository<SourceRow, SourceId> {
   constructor(@Inject(DB) private readonly db: Database) {}
+
+  /** Tous les médias, par ordre alphabétique (contrat Repository<T>). */
+  findAll(): Promise<SourceRow[]> {
+    return this.db.select().from(sources).orderBy(asc(sources.name));
+  }
+
+  /** Un média par son identifiant, ou null (contrat Repository<T>). */
+  async findById(id: SourceId): Promise<SourceRow | null> {
+    const [source] = await this.db.select().from(sources).where(eq(sources.id, id));
+    return source ?? null;
+  }
 
   /** Sources actives, éventuellement limitées à une liste d'identifiants. */
   findActive(ids?: readonly SourceId[]): Promise<SourceRow[]> {

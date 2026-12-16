@@ -1,4 +1,4 @@
-import type { Result, SummaryState } from '@lazynews/shared';
+import { assertNever, type Result, type SummaryState } from '@lazynews/shared';
 import type { EventRow } from '../db/schema.js';
 
 /** Au-delà, un résumé en échec n'est plus retenté automatiquement. */
@@ -26,6 +26,9 @@ export function summaryStateFromColumns(row: SummaryColumns): SummaryState {
     case 'failed':
       if (row.summaryFailureReason === null) throw new Error('Résumé « failed » sans raison en base');
       return { status: 'failed', reason: row.summaryFailureReason, attempts: row.summaryAttempts };
+    default:
+      // Valeur venue de la base : never à la compilation, erreur explicite si l'enum évolue sans ce code
+      return assertNever(row.summaryStatus);
   }
 }
 

@@ -11,6 +11,7 @@ import {
   Post,
 } from '@nestjs/common';
 import {
+  assertNever,
   CreateSourceInputSchema,
   SourceIdSchema,
   SourceListResponseSchema,
@@ -50,6 +51,14 @@ export class SourcesController {
     });
   }
 
+  /** Détail d'un média. 404 s'il n'existe pas. */
+  @Get(':id')
+  async findOne(@Param('id', new ZodValidationPipe(SourceIdSchema)) id: SourceId): Promise<SourceResponseJson> {
+    const source = await this.sourcesRepository.findById(id);
+    if (source === null) throw new NotFoundException('Média introuvable');
+    return encodeResponse(SourceResponseSchema, SourcePresenter.toResponse(source));
+  }
+
   /** Ajoute un média. 409 si l'URL du flux existe déjà. */
   @Post()
   @HttpCode(HttpStatus.CREATED)
@@ -81,5 +90,8 @@ function toHttpError(error: SourceWriteError): Error {
       return new NotFoundException('Média introuvable');
     case 'DUPLICATE_FEED_URL':
       return new ConflictException('Un média utilise déjà cette URL de flux');
+    default:
+      // Tous les cas sont traités : ici `error` est de type never
+      return assertNever(error);
   }
 }

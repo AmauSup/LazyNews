@@ -1,4 +1,4 @@
-import { CreateSourceInputSchema, SourceIdSchema, UpdateSourceInputSchema } from '@lazynews/shared';
+import { assertNever, CreateSourceInputSchema, SourceIdSchema, UpdateSourceInputSchema } from '@lazynews/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { ArticlesRepository } from '../src/articles/articles.repository.js';
 import type { DbClient } from '../src/db/client.js';
@@ -62,6 +62,14 @@ describe('SourcesRepository (base de test)', () => {
   beforeEach(() => resetTestDb(client));
   afterAll(() => client.close());
 
+  it('Repository<T> : findAll et findById', async () => {
+    const created = await repository.create({ name: 'RFI', feedUrl: 'https://www.rfi.fr/fr/rss', isActive: true });
+    if (!created.ok) throw new Error(created.error);
+    expect((await repository.findAll()).map((s) => s.name)).toEqual(['RFI']);
+    expect(await repository.findById(created.value.id)).toMatchObject({ name: 'RFI' });
+    expect(await repository.findById(SourceIdSchema.parse('00000000-0000-4000-8000-000000000000'))).toBeNull();
+  });
+
   it('crée un média puis refuse la même URL de flux', async () => {
     const input = { name: 'Le Monde', feedUrl: 'https://www.lemonde.fr/rss/une.xml', isActive: true };
     const created = await repository.create(input);
@@ -103,5 +111,12 @@ describe('SourcesRepository (base de test)', () => {
       isActive: true,
       articlesLast24h: 1,
     });
+  });
+});
+
+describe('assertNever', () => {
+  it('lève une erreur explicite si une valeur inattendue arrive à l’exécution', () => {
+    const fromDatabase: unknown = 'archived';
+    expect(() => assertNever(fromDatabase as never)).toThrow('Cas non traité : "archived"');
   });
 });
