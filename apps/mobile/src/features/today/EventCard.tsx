@@ -1,113 +1,87 @@
-import type { TodayArticle, TodayEvent } from '@lazynews/shared';
-import { useState } from 'react';
+import { CATEGORY_LABELS, type TodayEvent } from '@lazynews/shared';
 import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { colors } from '../../theme';
-import { summaryDisplay } from './today-state';
-
-const timeFormat = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' });
+import { formatTime } from './format';
+import { summaryDisplay, type SummaryDisplay } from './today-state';
 
 interface EventCardProps {
   readonly event: TodayEvent;
   readonly summariesEnabled: boolean;
+  readonly onOpen: (event: TodayEvent) => void;
 }
 
-/** Une carte par sujet. Un seul article : un clic l'ouvre. Plusieurs : un clic déplie la liste. */
-export function EventCard({ event, summariesEnabled }: EventCardProps) {
-  const [expanded, setExpanded] = useState(false);
-  const [single] = event.articles;
-  const isSingle = event.articles.length === 1 && single !== undefined;
-  const display = summaryDisplay(event, summariesEnabled);
-
-  const onPress = () => {
-    if (isSingle) void Linking.openURL(single.url);
-    else setExpanded((value) => !value);
-  };
-
+/** Carte d'un sujet couvert par plusieurs médias : un clic ouvre le détail. */
+export function EventCard({ event, summariesEnabled, onOpen }: EventCardProps) {
   return (
-    <View style={styles.card}>
-      <Pressable
-        accessibilityRole={isSingle ? 'link' : 'button'}
-        onPress={onPress}
-        style={({ pressed }) => [styles.body, pressed && styles.pressed]}
-      >
-        <View style={styles.meta}>
-          <Text style={styles.sources} numberOfLines={1}>
-            {event.sources.map((source) => source.name).join(' · ')}
-          </Text>
-          {/* lastPublishedAt est une vraie Date grâce au codec du schéma partagé */}
-          <Text style={styles.time}>{timeFormat.format(event.lastPublishedAt)}</Text>
-        </View>
-        <Text style={styles.title}>{event.title}</Text>
-        <SummaryBlock display={display} />
-        {!isSingle && (
-          <Text style={styles.toggle}>
-            {expanded ? 'Masquer les articles' : `${event.articles.length} articles · voir les sources`}
-          </Text>
-        )}
-      </Pressable>
-      {expanded && (
-        <View style={styles.articles}>
-          {event.articles.map((article) => (
-            <ArticleLink key={article.id} article={article} />
-          ))}
-        </View>
-      )}
-    </View>
+    <Pressable
+      accessibilityRole="button"
+      onPress={() => { onOpen(event); }}
+      style={({ pressed }) => [styles.card, pressed && styles.pressed]}
+    >
+      <View style={styles.meta}>
+        <Text style={styles.category}>{CATEGORY_LABELS[event.category]}</Text>
+        <Text style={styles.time}>{formatTime(event.lastPublishedAt)}</Text>
+      </View>
+      <Text style={styles.title}>{event.title}</Text>
+      <SummaryBlock display={summaryDisplay(event, summariesEnabled)} numberOfLines={4} />
+      <Text style={styles.sources} numberOfLines={1}>
+        {event.sources.length} médias · {event.sources.map((source) => source.name).join(', ')}
+      </Text>
+    </Pressable>
   );
 }
 
-function SummaryBlock({ display }: { display: ReturnType<typeof summaryDisplay> }) {
+/** Ligne compacte d'un sujet couvert par un seul média : un clic ouvre l'article. */
+export function BriefRow({ event }: { readonly event: TodayEvent }) {
+  const [article] = event.articles;
+  if (article === undefined) return null;
+  return (
+    <Pressable
+      accessibilityRole="link"
+      onPress={() => void Linking.openURL(article.url)}
+      style={({ pressed }) => [styles.brief, pressed && styles.pressed]}
+    >
+      <Text style={styles.briefMeta}>
+        {article.source.name} · {CATEGORY_LABELS[event.category]} · {formatTime(article.publishedAt)}
+      </Text>
+      <Text style={styles.briefTitle} numberOfLines={2}>
+        {article.title}
+      </Text>
+    </Pressable>
+  );
+}
+
+export function SummaryBlock({ display, numberOfLines }: { display: SummaryDisplay; numberOfLines?: number }) {
+  const lines = numberOfLines === undefined ? {} : { numberOfLines };
   switch (display.kind) {
     case 'summary':
-      return <Text style={styles.summary}>{display.text}</Text>;
+      return <Text style={styles.summary} {...lines}>{display.text}</Text>;
     case 'notice':
       return <Text style={styles.notice}>{display.text}</Text>;
     case 'lead':
-      return (
-        <Text style={styles.lead} numberOfLines={3}>
-          {display.text}
-        </Text>
-      );
+      return <Text style={styles.lead} {...lines}>{display.text}</Text>;
     case 'none':
       return null;
   }
 }
 
-function ArticleLink({ article }: { article: TodayArticle }) {
-  return (
-    <Pressable
-      accessibilityRole="link"
-      onPress={() => void Linking.openURL(article.url)}
-      style={({ pressed }) => [styles.article, pressed && styles.pressed]}
-    >
-      <Text style={styles.articleSource}>
-        {article.source.name} · {timeFormat.format(article.publishedAt)}
-      </Text>
-      <Text style={styles.articleTitle}>{article.title}</Text>
-    </Pressable>
-  );
-}
-
 const styles = StyleSheet.create({
-  card: { backgroundColor: colors.surface, borderRadius: 12, overflow: 'hidden' },
-  body: { padding: 16, gap: 6 },
+  card: { backgroundColor: colors.surface, borderRadius: 12, padding: 16, gap: 6 },
   pressed: { opacity: 0.7 },
   meta: { flexDirection: 'row', justifyContent: 'space-between', gap: 12 },
-  sources: { color: colors.accent, fontWeight: '600', fontSize: 13, flexShrink: 1 },
+  category: { color: colors.accent, fontWeight: '700', fontSize: 12, textTransform: 'uppercase', letterSpacing: 0.5 },
   time: { color: colors.muted, fontSize: 13 },
-  title: { color: colors.text, fontSize: 17, fontWeight: '600', lineHeight: 23 },
+  title: { color: colors.text, fontSize: 18, fontWeight: '700', lineHeight: 24 },
   summary: { color: colors.text, fontSize: 15, lineHeight: 22 },
   notice: { color: colors.muted, fontSize: 14, fontStyle: 'italic' },
   lead: { color: colors.muted, fontSize: 15, lineHeight: 21 },
-  toggle: { color: colors.accent, fontSize: 14, fontWeight: '600', marginTop: 4 },
-  articles: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
-  article: {
-    paddingHorizontal: 16,
+  sources: { color: colors.muted, fontSize: 13, fontWeight: '600', marginTop: 4 },
+  brief: {
     paddingVertical: 12,
-    gap: 2,
+    gap: 3,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: colors.border,
   },
-  articleSource: { color: colors.muted, fontSize: 12, fontWeight: '600' },
-  articleTitle: { color: colors.text, fontSize: 15, lineHeight: 21 },
+  briefMeta: { color: colors.muted, fontSize: 12, fontWeight: '600' },
+  briefTitle: { color: colors.text, fontSize: 15, lineHeight: 21 },
 });

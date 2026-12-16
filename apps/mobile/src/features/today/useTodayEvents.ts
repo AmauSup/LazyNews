@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { fetchTodayEvents } from '../../api/client';
-import { toScreenState, type TodayScreenState } from './today-state';
+import { startReload, toScreenState, type TodayScreenState } from './today-state';
 
 /** Charge les sujets du jour et expose l'état de l'écran + une fonction pour réessayer. */
 export function useTodayEvents(): { state: TodayScreenState; reload: () => void } {
@@ -20,7 +20,7 @@ export function useTodayEvents(): { state: TodayScreenState; reload: () => void 
   }, [attempt]);
 
   const reload = useCallback(() => {
-    setState({ status: 'loading' });
+    setState(startReload);
     setAttempt((n) => n + 1);
   }, []);
 

@@ -8,7 +8,7 @@ import {
   type TodayEvent,
 } from '@lazynews/shared';
 import { describe, expect, it } from 'vitest';
-import { errorMessage, summaryDisplay, toScreenState } from './today-state';
+import { errorMessage, startReload, summaryDisplay, toScreenState } from './today-state';
 
 const since = new Date('2026-12-15T12:00:00.000Z');
 const monde = { id: '5e2d9c4b-1a3f-4e6d-8b7c-9f0a1b2c3d4e' as SourceId, name: 'Le Monde' };
@@ -20,6 +20,8 @@ function event(summary: SummaryState | null, lead: string | null = 'Chapô'): To
   return {
     id: '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d' as EventId,
     title: 'Sujet',
+    lead,
+    category: 'politique',
     lastPublishedAt: publishedAt,
     sources: summary === null ? [monde] : [monde, rfi],
     articles: [
@@ -28,6 +30,7 @@ function event(summary: SummaryState | null, lead: string | null = 'Chapô'): To
         title: 'Titre',
         lead,
         url: 'https://exemple.fr/1',
+        category: 'politique',
         publishedAt,
         source: monde,
       },
@@ -47,6 +50,7 @@ describe("État de l'écran « Sujets du jour »", () => {
       status: 'success',
       events,
       summariesEnabled: false,
+      refreshing: false,
     });
   });
 
@@ -55,6 +59,16 @@ describe("État de l'écran « Sujets du jour »", () => {
     expect(state.status).toBe('error');
     if (state.status !== 'error') return;
     expect(errorMessage(state.error)).toContain('Impossible de joindre le serveur');
+  });
+});
+
+describe('startReload', () => {
+  it('garde la liste affichée pendant un rechargement', () => {
+    const shown = toScreenState(ok({ since, summariesEnabled: true, events: [event(null)] }));
+    expect(startReload(shown)).toMatchObject({ status: 'success', refreshing: true });
+  });
+  it('affiche le chargement s’il n’y avait pas de liste', () => {
+    expect(startReload({ status: 'empty' })).toEqual({ status: 'loading' });
   });
 });
 

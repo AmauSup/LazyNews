@@ -30,13 +30,20 @@ Au premier lancement la base est vide. La lecture des flux tourne toutes les 30 
 pnpm ingest       # = curl -X POST http://localhost:3000/ingest
 ```
 
-**Résumés Mistral** : renseigner `MISTRAL_API_KEY` dans `.env` (clé sur https://console.mistral.ai), puis relancer l'API. Sans clé, tout fonctionne sauf les résumés : les cartes affichent le chapô du dernier article.
+**Résumés Mistral** : renseigner `MISTRAL_API_KEY` dans `.env` (clé sur https://console.mistral.ai), puis relancer l'API. Sans clé, tout fonctionne sauf les résumés : les cartes affichent le chapô de l'article le plus représentatif. La consommation du jour est visible sur `GET /summaries/usage` (appels, tokens, coût estimé), et `MISTRAL_DAILY_TOKEN_BUDGET` plafonne les tokens par jour.
+
+### Rubriques
+
+Chaque article est classé dans une rubrique : politique, international, économie, société, culture, sport, sciences & tech, santé, environnement, chroniques & idées, ou autre ([categorize.ts](apps/api/src/feeds/categorize.ts)). Le classement utilise, dans cet ordre, les balises `<category>` du flux (20 Minutes, RFI, franceinfo), la rubrique présente dans l'URL (`/politique/`, `/international/amerique/`, `/idees/`), puis des mots-clés du titre.
+
+Un sujet prend la rubrique majoritaire de ses articles, sans compter les chroniques : un sujet politique commenté par des chroniqueurs reste un sujet politique. Les émissions et chroniques (le flux France Inter n'a que des podcasts) sont rangées dans « Chroniques & idées », qui n'apparaît pas dans « À la une ».
 
 ### Regroupement et résumés
 
 - **Regroupement** ([plan-clustering.ts](apps/api/src/events/clustering/plan-clustering.ts)) : après chaque lecture, chaque nouvel article est comparé aux sujets des dernières 48 h. La comparaison est une similarité cosinus TF-IDF sur le titre (poids double) et le chapô, après suppression des accents, des mots vides et des années, et réduction des mots à leur racine. Au-dessus du seuil (0,2), l'article rejoint le sujet le plus proche ; sinon il crée un nouveau sujet. Le calcul est local, gratuit et déterministe.
 - **Réglage du seuil** : `pnpm --filter @lazynews/api events:preview 0.25` affiche les regroupements obtenus sur les articles en base, sans rien écrire.
-- **Résumés** ([summary.service.ts](apps/api/src/summaries/summary.service.ts)) : seuls les sujets couverts par **au moins 2 médias** sont résumés, au plus 10 par passage. Un résumé est régénéré quand le sujet reçoit de nouveaux articles. Une génération ratée est retentée jusqu'à 3 fois. Mistral propose aussi un titre neutre, qui remplace le titre provisoire du sujet (celui du premier article).
+- **Résumés** ([summary.service.ts](apps/api/src/summaries/summary.service.ts)) : seuls les sujets couverts par **au moins 2 médias** sont résumés, au plus 10 par passage. Un résumé est régénéré quand le sujet reçoit de nouveaux articles. Une génération ratée est retentée jusqu'à 3 fois. Sur une erreur HTTP 429 (limite de débit), le passage s'arrête sans compter d'échec pour le sujet, qui sera repris au passage suivant. Mistral propose aussi un titre neutre (`headline`), affiché à la place du titre provisoire.
+- **Article représentatif** : en attendant le résumé, la carte affiche le titre et le chapô de l'article le plus proche du centre du sujet. Les articles qui ont un chapô sont préférés, et les « EN DIRECT » écartés.
 
 ### Autres commandes
 
@@ -57,28 +64,34 @@ Sur un téléphone physique, indiquer l'adresse de l'API : `EXPO_PUBLIC_API_URL=
 | `POST /ingest`         | Lit les flux, regroupe, lance les résumés. Corps optionnel : `{ "sourceIds": ["<uuid>", …] }` |
 | `GET /events/today`    | Sujets des dernières 24 h (les plus couverts d'abord), avec articles et résumé |
 | `GET /articles/today`  | Articles des dernières 24 h, du plus récent au plus ancien                    |
+| `GET /summaries/usage` | Consommation Mistral du jour : appels, tokens, budget, coût estimé            |
 
-### Passer sur Neon
+### Neon
 
-Seule la variable `DATABASE_URL` change (URL fournie par Neon, avec `?sslmode=require`), puis `pnpm db:migrate`.
+Seule la variable `DATABASE_URL` change : coller l'URL fournie par Neon, puis lancer `pnpm db:migrate` et `pnpm db:seed`.
+
+Pour un hôte `*.neon.tech`, l'API utilise automatiquement le pilote Neon par **WebSocket sur le port 443** à la place de la connexion TCP sur le port 5432. Elle fonctionne donc aussi sur les réseaux où le port 5432 est bloqué, comme celui de l'école. En local (Docker), elle utilise `node-postgres`. Les tests utilisent toujours la base Docker `lazynews_test` (`TEST_DATABASE_URL`).
 
 ## Base de données
 
 ```
 sources                          articles                                   events
-─────────────────────────        ──────────────────────────────────         ─────────────────────────────────────
-id          uuid  PK   ◄───┐     id            uuid  PK                ┌──► id                       uuid  PK
-name        text           └──── source_id     uuid  FK (cascade)      │    title                    text
-feed_url    text  UNIQUE         event_id      uuid  FK NULL (set null)┘    created_at               timestamptz
-is_active   boolean              title         text                         last_published_at        timestamptz
-created_at  timestamptz          lead          text  NULL                   summary_status           enum pending|ready|failed
-                                 url           text                         summary_text             text NULL
-                                 guid          text                         summary_generated_at     timestamptz NULL
-                                 published_at  timestamptz (index)          summary_failure_reason   text NULL
-                                 fetched_at    timestamptz                  summary_attempts         int
-                                 UNIQUE (source_id, guid)                   summarized_article_count int
-                                                                            CHECK ready  ⇒ text et generated_at
-                                                                            CHECK failed ⇒ reason et attempts > 0
+─────────────────────────        ──────────────────────────────────         ──────────────────────────────────────────
+id          uuid  PK   ◄───┐     id            uuid  PK  ◄──────────┐  ┌──► id                        uuid  PK
+name        text           └──── source_id     uuid  FK (cascade)   │  │    title                     text (provisoire)
+feed_url    text  UNIQUE         event_id      uuid  FK NULL ───────┼──┘    headline                  text NULL (Mistral)
+is_active   boolean              title         text                 └────── representative_article_id uuid FK NULL
+created_at  timestamptz          lead          text  NULL                   created_at                timestamptz
+                                 category      enum (11 rubriques)          last_published_at         timestamptz
+                                 url           text                         summary_status            enum pending|ready|failed
+                                 guid          text                         summary_text              text NULL
+                                 published_at  timestamptz (index)          summary_generated_at      timestamptz NULL
+                                 fetched_at    timestamptz                  summary_failure_reason    text NULL
+                                 UNIQUE (source_id, guid)                   summary_attempts          int
+                                                                            summarized_article_count  int
+mistral_usage                                                               CHECK ready  ⇒ text et generated_at
+─────────────────────────────                                               CHECK failed ⇒ reason et attempts > 0
+id, event_id (FK NULL), model, prompt_tokens, completion_tokens, created_at
 ```
 
 ---
@@ -410,6 +423,46 @@ const SEED_SOURCES = [
 ] as const satisfies readonly NewSourceRow[];     // NewSourceRow = typeof sources.$inferInsert
 ```
 
+Les libellés des rubriques utilisent le même mécanisme : oublier le libellé d'une nouvelle rubrique est une erreur de compilation ([category.ts](packages/shared/src/schemas/category.ts)).
+
+```ts
+export const CATEGORIES = ['politique', 'international', /* … */ 'opinion', 'autre'] as const;
+export const CATEGORY_LABELS = {
+  politique: 'Politique',
+  // …
+} as const satisfies Record<Category, string>;   // ✗ « Property 'sante' is missing » si on en oublie un
+```
+
+### 9. Le compilateur indique ce qu'il reste à modifier
+
+Ajouter `category: CategorySchema` à `ArticleSchema` (paquet partagé) a fait apparaître, au typecheck suivant, **tous** les endroits à compléter, dans les deux applications :
+
+```
+src/articles/articles.repository.ts  Type '…' is not assignable to type 'Promise<TodayArticle[]>'   ← la requête ne sélectionne pas category
+src/events/events.repository.ts      Argument of type '…' is not assignable to 'readonly TodayEventRow[]'
+test/events-pipeline.spec.ts         Property 'category' is missing in type '…' but required in type 'ParsedArticle'
+apps/mobile/…/today-state.test.ts    Property 'category' is missing in type '…'
+```
+
+C'est l'intérêt d'avoir un seul schéma, d'où tout le reste est déduit.
+
+### 10. Deux pilotes de base, un seul type pour les dépôts
+
+`DbClient` est une union discriminée sur `driver` ([client.ts](apps/api/src/db/client.ts)). Les dépôts n'utilisent que `db`, le type commun aux deux pilotes. `native` garde le type exact de chaque pilote, nécessaire à son migrateur.
+
+```ts
+export type DbClient =
+  | { readonly driver: 'node-postgres';  readonly db: Database; readonly native: NodePgDatabase<typeof schema>; … }
+  | { readonly driver: 'neon-websocket'; readonly db: Database; readonly native: NeonDatabase<typeof schema>; … };
+
+switch (client.driver) {
+  case 'node-postgres':  await migrateNodePg(client.native, { migrationsFolder }); return;   // native : NodePgDatabase
+  case 'neon-websocket': await migrateNeon(client.native, { migrationsFolder }); return;     // native : NeonDatabase
+}
+```
+
+Les filtres de l'appli suivent le même principe ([filters.ts](apps/mobile/src/features/today/filters.ts)) : `{ kind: 'headlines' } | { kind: 'category'; category }` et `{ kind: 'all' } | { kind: 'source'; sourceId: SourceId }`. Un filtre par média ne peut porter qu'un vrai `SourceId`.
+
 ---
 
 ## Tests
@@ -429,9 +482,12 @@ pnpm db:up && pnpm test
 - **Résumés** :
   - transitions d'état et conversion union ↔ colonnes ([summary-state.spec.ts](apps/api/test/summary-state.spec.ts)) ;
   - analyse de la réponse Mistral : chaîne, morceaux de texte, JSON invalide ([mistral-response.spec.ts](apps/api/test/mistral-response.spec.ts)).
-- **Pipeline en base** ([events-pipeline.spec.ts](apps/api/test/events-pipeline.spec.ts)) : regroupement, tri des sujets, rattachement tardif, puis résumés avec un faux client Mistral (succès, échec 429, absence de clé).
-- **État de l'écran** ([today-state.test.ts](apps/mobile/src/features/today/today-state.test.ts)) : passage de la réponse de l'API à l'état de l'écran, et choix entre résumé, message d'attente et chapô.
+- **Rubriques** ([categorize.spec.ts](apps/api/test/categorize.spec.ts)) : balises du flux, URL, mots-clés du titre, et vote majoritaire qui écarte les chroniques.
+- **Pipeline en base** ([events-pipeline.spec.ts](apps/api/test/events-pipeline.spec.ts)) : regroupement, tri des sujets, rattachement tardif, puis résumés avec un faux client Mistral (succès et consommation, échec, 429, budget atteint, absence de clé).
+- **Appli** :
+  - état de l'écran et rechargement qui garde la liste ([today-state.test.ts](apps/mobile/src/features/today/today-state.test.ts)) ;
+  - filtres par rubrique et par média, et séparation « À la une » / « En bref » ([filters.test.ts](apps/mobile/src/features/today/filters.test.ts)).
 
 ## Médias de départ
 
-Le Monde, Libération, 20 Minutes, RFI, France Inter. Flux vérifiés le 16/12/2026.
+Le Monde, Libération, 20 Minutes, RFI, franceinfo, France Inter (chroniques et émissions). Flux vérifiés le 16/12/2026.
