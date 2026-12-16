@@ -14,6 +14,8 @@ export default defineConfig(
       '**/drizzle/**',
       '**/*.config.{js,mjs,cjs}',
       'apps/mobile/expo-env.d.ts',
+      // Code volontairement faux (preuves de typage vérifiées par tsc)
+      'apps/api/type-proofs/**',
     ],
   },
   js.configs.recommended,
