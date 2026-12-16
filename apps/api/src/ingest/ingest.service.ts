@@ -1,0 +1,62 @@
+import { Injectable, Logger } from '@nestjs/common';
+import type { IngestResponse, SourceIngestReport } from '@lazynews/shared';
+import { ArticlesRepository } from '../articles/articles.repository.js';
+import type { SourceRow } from '../db/schema.js';
+import { FeedReaderService } from '../feeds/feed-reader.service.js';
+import { SourcesRepository } from '../sources/sources.repository.js';
+
+@Injectable()
+export class IngestService {
+  private readonly logger = new Logger(IngestService.name);
+  /** Lecture en cours : un second appel (cron + bouton) réutilise la même au lieu d'en lancer une autre. */
+  private running: Promise<IngestResponse> | null = null;
+
+  constructor(
+    private readonly feedReader: FeedReaderService,
+    private readonly sourcesRepository: SourcesRepository,
+    private readonly articlesRepository: ArticlesRepository,
+  ) {}
+
+  /** Lit toutes les sources actives en parallèle ; l'échec d'une source n'arrête pas les autres. */
+  ingestAllActive(): Promise<IngestResponse> {
+    this.running ??= this.run().finally(() => {
+      this.running = null;
+    });
+    return this.running;
+  }
+
+  private async run(): Promise<IngestResponse> {
+    const startedAt = new Date();
+    const activeSources = await this.sourcesRepository.findActive();
+    const reports = await Promise.all(activeSources.map((source) => this.ingestSource(source)));
+    const inserted = reports.reduce(
+      (total, report) => total + (report.status === 'success' ? report.inserted : 0),
+      0,
+    );
+    this.logger.log(`${activeSources.length} source(s) lue(s), ${inserted} nouvel(s) article(s)`);
+    return { startedAt, finishedAt: new Date(), sources: reports };
+  }
+
+  async ingestSource(source: SourceRow): Promise<SourceIngestReport> {
+    const result = await this.feedReader.readFeed(source.feedUrl);
+    if (!result.ok) {
+      this.logger.warn(`${source.name} : ${result.error.code} (${result.error.message})`);
+      return {
+        status: 'failure',
+        sourceId: source.id,
+        sourceName: source.name,
+        error: result.error,
+      };
+    }
+    const { articles, rejected } = result.value;
+    const inserted = await this.articlesRepository.insertNew(source.id, articles);
+    return {
+      status: 'success',
+      sourceId: source.id,
+      sourceName: source.name,
+      found: articles.length,
+      inserted,
+      rejected: rejected.length,
+    };
+  }
+}
