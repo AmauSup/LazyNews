@@ -1,2 +1,7 @@
 // Point d'entrée unique du paquet partagé entre l'API et l'appli.
+export * from './brand.js';
+export * from './date.js';
+export * from './schemas/source.js';
+export * from './schemas/article.js';
+export * from './schemas/summary.js';
 export * from './schemas/api.js';
